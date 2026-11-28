@@ -16,7 +16,7 @@ export default function Header() {
   const slug = currentWorkspace?.slug || profile?.slug;
 
   return (
-    <div className="relative top-0 left-0 w-full bg-[#08060d] border-b border-white/5 text-white flex flex-wrap items-center justify-between h-14 max-[648px]:h-auto max-[648px]:min-h-14 py-1.5 max-[648px]:py-2 px-3 sm:px-6 z-[99] gap-3">
+    <div className="relative top-0 left-0 w-full bg-[#08060d] border-b border-white/5 text-white flex items-center justify-between  py-1.5 max-[648px]:py-2 px-3 sm:px-6 z-[99] gap-3">
       <button
         type="button"
         className="cursor-pointer shrink-0 flex items-center gap-2 max-[648px]:order-1"
