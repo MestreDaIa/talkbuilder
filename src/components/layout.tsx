@@ -31,7 +31,10 @@ import { nextIndexFor } from "../lib/workspaceOrder";
  *   colapsada; o botão único é do Booking.
  * - A sidebar do Flow só aparece expandida ao receber do pai
  *   { type: "zailom:expand-flow-menu" } de origem https *.zailom.com.
- * - Fechar (X, toque fora, Esc ou navegar) esconde tudo de novo e avisa o
+ * - Ao abrir, avisa o pai com { type: "zailom:flow-menu-opened" } para
+ *   ele fechar/travar o popover "Expandir menus" sobre o drawer.
+ * - Fechar (X único do cabeçalho, toque fora, Esc ou navegar) esconde
+ *   tudo de novo e avisa o
  *   pai com { type: "zailom:flow-menu-closed" } para a origem validada
  *   (nunca "*").
  * Fora do embed (standalone) o comportamento atual não muda.
@@ -127,6 +130,14 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 						embedParentOriginRef.current = event.origin;
 						embedMenuOpenRef.current = true;
 						setEmbedMenuOpen(true);
+						// Avisa o Booking para fechar e travar o popover
+						// "Expandir menus" enquanto o drawer estiver aberto.
+						if (window.parent !== window) {
+							window.parent.postMessage(
+								{ type: "zailom:flow-menu-opened" },
+								event.origin,
+							);
+						}
 					}
 				}
 				window.addEventListener("message", handleMessage);

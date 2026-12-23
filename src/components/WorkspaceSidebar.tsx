@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, Boxes, BookOpen, ChevronLeft, ChevronRight, Home, LogOut, Plug, Settings2, UserRound, X } from "lucide-react";
+import { Activity, AlertTriangle, Boxes, BookOpen, ChevronLeft, ChevronRight, Home, LogOut, Plug, Settings2, UserRound } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { configsRoute, perfilRoute, workspaceRoot } from "../lib/workspaceRoutes";
@@ -88,14 +88,18 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose, embedd
             <div className="mt-1 truncate text-sm font-semibold">{publicWorkspaceName(currentWorkspace?.name ?? profile?.display_name, slug)}</div>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => mobile ? onMobileClose?.() : setCollapsed((value) => !value)}
-          title={mobile ? "Fechar menu" : isCollapsed ? "Expandir sidebar" : "Recolher sidebar"}
-          className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-white/65 hover:bg-white/10 hover:text-white transition-colors"
-        >
-          {embeddedDrawer ? <X className="h-5 w-5" /> : mobile ? <ChevronLeft className="h-5 w-5" /> : isCollapsed ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
-        </button>
+        {/* No drawer embedado quem fecha é o X único do cabeçalho
+            "Menu do Flow" (layout.tsx); aqui não renderiza outro X. */}
+        {!embeddedDrawer && (
+          <button
+            type="button"
+            onClick={() => mobile ? onMobileClose?.() : setCollapsed((value) => !value)}
+            title={mobile ? "Fechar menu" : isCollapsed ? "Expandir sidebar" : "Recolher sidebar"}
+            className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-white/65 hover:bg-white/10 hover:text-white transition-colors"
+          >
+            {mobile ? <ChevronLeft className="h-5 w-5" /> : isCollapsed ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+          </button>
+        )}
       </div>
 
       <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-1">
