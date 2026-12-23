@@ -2,7 +2,8 @@
 
 import { useState, type CSSProperties  } from "react";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { ChevronDown, ChevronRight, Menu } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, Menu } from "lucide-react";
+import MoveItemDialog from "./MoveItemDialog";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -71,7 +72,7 @@ export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle 
 	return (
 		<div
 			ref={setNodeRef}
-			className={`${expanded ? "w-full min-w-0 max-w-none" : compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-28 min-w-28 max-w-28 sm:w-32 sm:min-w-32 sm:max-w-32 md:w-36 md:min-w-36 md:max-w-36"} flex shrink-0 bg-gray-800 ${expanded ? "h-auto" : "h-full min-h-0"} overflow-hidden`}
+			className={`${expanded ? "w-full min-w-0 max-w-none" : compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-[40vw] min-w-[136px] max-w-[172px] sm:w-44 sm:min-w-44 sm:max-w-44 md:w-48 md:min-w-48 md:max-w-48 min-[840px]:w-44 min-[840px]:min-w-44 min-[840px]:max-w-44 lg:w-52 lg:min-w-52 lg:max-w-52"} flex shrink-0 bg-gray-800 ${expanded ? "h-auto" : "h-full min-h-0"} overflow-hidden`}
 			style={{ userSelect: "none" }}
 		>
 			<div className={`w-full min-w-0 min-h-0 flex-1 flex flex-col ${expanded || embedded ? "pt-2" : "pt-14 min-[840px]:pt-2"} px-1 sm:px-2 pb-6 gap-2 overflow-x-hidden overflow-y-auto overscroll-contain`}>
@@ -110,6 +111,7 @@ function SidebarItem({
 	const router = useNavigate();
 	const { profile, currentWorkspace } = useAuth();
   const slug = currentWorkspace?.slug ?? profile?.slug;
+	const [moveOpen, setMoveOpen] = useState(false);
 
 	const {
 		attributes,
@@ -171,7 +173,7 @@ function SidebarItem({
 		<div
 			ref={setDropRef}
 			style={{
-				paddingLeft: `${level * 8 + 0}px`,
+				paddingLeft: `${Math.min(level, 4) * 7}px`,
 				display: "flex",
 				flexDirection: "column",
 				gap: "3px",
@@ -202,12 +204,26 @@ function SidebarItem({
 				<span>{folder.emoji || ""}</span>
 
 				<span
-					className={`flex-1 text-left text-sm overflow-hidden text-ellipsis whitespace-nowrap ${titleColor}`}
+					className={`min-w-0 flex-1 break-words text-left text-[13px] leading-tight line-clamp-2 ${titleColor}`}
+					title={folder.title}
 				>
 					{folder.title}
 				</span>
+				<button
+					type="button"
+					aria-label={`Mover ${folder.title} para outra pasta`}
+					title="Mover para..."
+					className={`flex h-9 w-8 shrink-0 items-center justify-center rounded-md ${isSelected || childSelected ? "text-white/80 hover:bg-white/15" : "text-gray-500 hover:bg-gray-100"}`}
+					onClick={(e) => {
+						e.stopPropagation();
+						setMoveOpen(true);
+					}}
+					onPointerDown={(e) => e.stopPropagation()}
+				>
+					<FolderInput className="h-4 w-4" />
+				</button>
 				{hasChildren ? (
-					<button type="button" aria-label={isOpen ? "Fechar submenu" : "Abrir submenu"} aria-expanded={isOpen} className="flex h-8 w-8 shrink-0 items-center justify-center"
+					<button type="button" aria-label={isOpen ? "Fechar submenu" : "Abrir submenu"} aria-expanded={isOpen} className="flex h-9 w-7 shrink-0 items-center justify-center"
 						onClick={(e) => {
 							e.stopPropagation();
 							onToggle();
@@ -222,6 +238,7 @@ function SidebarItem({
 				) : null}
 			</div>
 			{isOpen && renderTree(folder.id, level + 1)}
+			<MoveItemDialog itemId={folder.id} open={moveOpen} onOpenChange={setMoveOpen} />
 		</div>
 	);
 }

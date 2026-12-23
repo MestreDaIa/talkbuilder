@@ -273,26 +273,45 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 							{mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
 						</button>
 					)}
-					{showFoldersSidebar && (
-						<>
-							<FoldersSidebarNavigation showMenuToggle={false} embedded={isEmbedded} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
-							{showAddControls && <aside className="w-16 min-w-16 sm:w-24 sm:min-w-24 md:w-32 md:min-w-32 shrink-0 h-full overflow-y-auto px-1 sm:px-2 py-8 sm:py-16">
-								<AddOptionToolbar
-									onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
-									onAddBot={() => { setAddOption("bot"); setOpenModalADD(true); }}
-								/>
-							</aside>}
-						</>
-					)}
-					<main className="flex flex-1 min-w-0 flex-col overflow-hidden">
+					<div className="flex min-w-0 flex-1 flex-col overflow-hidden">
 						{showFoldersSidebar && (
-							<div className="flex h-[53px] min-h-[53px] shrink-0 items-center overflow-hidden border-b border-white/10 px-3 py-[3px]">
-								{showBreadcrumb && <div className="min-w-0 flex-1 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-200"><Breadcrumb /></div>}
+							<div className="flex min-h-[53px] shrink-0 items-center gap-2 overflow-hidden border-b border-white/10 px-2 py-1 sm:px-3">
+								{showBreadcrumb ? (
+									<div className="min-w-0 flex-1 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-200"><Breadcrumb /></div>
+								) : (
+									<span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-500">Pastas e bots</span>
+								)}
+								{/* Celular: +/import na horizontal aqui em cima, sem
+								    roubar largura da coluna nem dos cards. */}
+								{showAddControls && (
+									<div className="shrink-0 min-[840px]:hidden">
+										<AddOptionToolbar
+											compact
+											onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
+											onAddBot={() => { setAddOption("bot"); setOpenModalADD(true); }}
+										/>
+									</div>
+								)}
 							</div>
 						)}
-						<div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
-						<Toaster />
-				</main>
+						<div className="flex min-h-0 flex-1 overflow-hidden">
+							{showFoldersSidebar && (
+								<>
+									<FoldersSidebarNavigation showMenuToggle={false} embedded={isEmbedded} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
+									{showAddControls && <aside className="hidden w-32 min-w-32 shrink-0 overflow-y-auto px-2 py-16 min-[840px]:block">
+										<AddOptionToolbar
+											onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
+											onAddBot={() => { setAddOption("bot"); setOpenModalADD(true); }}
+										/>
+									</aside>}
+								</>
+							)}
+							<main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+								<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+								<Toaster />
+							</main>
+						</div>
+					</div>
 				</div>
 
 					<Dialog open={openModalADD} onOpenChange={setOpenModalADD}>

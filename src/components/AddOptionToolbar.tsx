@@ -27,6 +27,7 @@ import { Label } from "./ui/label"
 type Props = {
 	onAddFolder: () => void
 	onAddBot: () => void
+	compact?: boolean
 }
 
 interface FlowExportData {
@@ -42,7 +43,7 @@ interface FlowExportData {
 	}
 }
 
-export default function AddOptionToolbar({ onAddFolder, onAddBot }: Props) {
+export default function AddOptionToolbar({ onAddFolder, onAddBot, compact = false }: Props) {
 	const { canAddBot, limits, botsUsed, currentPlan } = usePlan()
 	const [showUpgradeModal, setShowUpgradeModal] = useState(false)
 	const [showImportModal, setShowImportModal] = useState(false)
@@ -209,10 +210,10 @@ export default function AddOptionToolbar({ onAddFolder, onAddBot }: Props) {
 
 	return (
 		<>
-			<div className="flex flex-col gap-2 items-center">
+			<div className={compact ? "flex flex-row gap-2 items-center" : "flex flex-col gap-2 items-center"}>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger asChild>
-						<button className="group hover:border-green-400 flex h-12 w-12 sm:h-20 sm:w-20 md:h-auto md:w-28 flex-col bg-green-400 hover:bg-transparent gap-1 md:gap-2 items-center justify-center p-1 md:p-6 rounded-lg border border-black">
+						<button aria-label="Adicionar novo" title="Adicionar novo" className={compact ? "group flex h-11 w-11 items-center justify-center rounded-lg border border-black bg-green-400 hover:bg-transparent" : "group hover:border-green-400 flex h-12 w-12 sm:h-20 sm:w-20 md:h-auto md:w-28 flex-col bg-green-400 hover:bg-transparent gap-1 md:gap-2 items-center justify-center p-1 md:p-6 rounded-lg border border-black"}>
 							<Plus className="h-5 w-5 md:h-8 md:w-8 group-hover:text-green-400 text-white" />
 							<span className="hidden md:block group-hover:text-green-400 text-white text-sm font-bold uppercase">
 								Adicionar Novo
@@ -263,7 +264,7 @@ export default function AddOptionToolbar({ onAddFolder, onAddBot }: Props) {
 							? "Importar bot a partir de arquivo JSON"
 							: `Limite atingido (${botsUsed}/${limitLabel})`
 					}
-					className={`flex items-center gap-1.5 w-12 sm:w-20 md:w-28 justify-center px-1 md:px-2 py-2 rounded-lg border text-xs font-semibold transition ${
+					className={`flex items-center gap-1.5 ${compact ? "h-11 w-11" : "w-12 sm:w-20 md:w-28"} justify-center px-1 md:px-2 py-2 rounded-lg border text-xs font-semibold transition ${
 						canAddBot
 							? "border-green-400 text-green-400 hover:bg-green-400 hover:text-white cursor-pointer"
 							: "border-gray-400 text-gray-400 cursor-not-allowed opacity-60"

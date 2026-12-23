@@ -3,7 +3,8 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import React, { useCallback, useState } from "react";
-import { Trash2, FolderPen, SquareMenuIcon } from "lucide-react";
+import { Trash2, FolderPen, FolderInput, SquareMenuIcon } from "lucide-react";
+import MoveItemDialog from "./MoveItemDialog";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader } from "./ui/card";
 import { useAuth } from "../context/AuthContext";
@@ -54,6 +55,7 @@ function FolderIconComponent({
 	const slug = currentWorkspace?.slug ?? profile?.slug;
 
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [moveOpen, setMoveOpen] = useState(false);
 	const [editOpen, setEditOpen] = useState(false);
 	const [editTitle, setEditTitle] = useState(title);
 	const [editEmoji, setEditEmoji] = useState(emojiIcon ?? "📁");
@@ -136,7 +138,7 @@ function FolderIconComponent({
 							e.stopPropagation();
 							onClick?.();
 						}}
-						className={`p-2 w-28 h-32 ${isOver ? "bg-green-300 " : ""}
+						className={`p-2 w-full min-w-0 h-32 ${isOver ? "bg-green-300 " : ""}
 				${isDragging ? "bg-green-400/40 z-[999] relative" : ""}`}
 					>
 						<div
@@ -156,7 +158,7 @@ function FolderIconComponent({
 
 									<DropdownMenu.Content
 										onClick={(e) => e.stopPropagation()}
-										className="absolute shadow-[3px_3px_5px_rgba(0,0,0,0.5)] -right-4 -top-1.5 bg-gray-600 flex flex-col w-24 max-w-20 z-10 rounded-sm p-1"
+										className="absolute shadow-[3px_3px_5px_rgba(0,0,0,0.5)] right-0 -top-1.5 bg-gray-600 flex flex-col w-32 max-w-32 z-50 rounded-sm p-1"
 									>
 										<DropdownMenu.Item
 											className="flex w-full text-sm text-white items-center justify-between gap-1 cursor-pointer"
@@ -167,6 +169,19 @@ function FolderIconComponent({
 										>
 											<Trash2 className="w-3 h-3" />
 											<span className="flex-1">Excluir</span>
+										</DropdownMenu.Item>
+
+										<DropdownMenu.Separator className="border border-gray-700/20" />
+
+										<DropdownMenu.Item
+											className="flex min-h-10 w-full text-sm text-white items-center justify-between gap-1 cursor-pointer"
+											onSelect={(e) => {
+												e.preventDefault();
+												setMoveOpen(true);
+											}}
+										>
+											<FolderInput className="w-3 h-3" />
+											<span className="flex-1">Mover para...</span>
 										</DropdownMenu.Item>
 
 										<DropdownMenu.Separator className="border border-gray-700/20" />
@@ -188,7 +203,7 @@ function FolderIconComponent({
 							<CardContent className="flex flex-col items-center justify-center p-0 flex-1">
 								<span className="text-3xl">{emojiIcon || "📁"}</span>
 								<div className="flex flex-col items-center gap-0">
-									<span className="text-sm font-medium text-center text-gray-700 line-clamp-1">{title}</span>
+									<span className="w-full break-words text-sm font-medium text-center text-gray-700 line-clamp-2" title={title}>{title}</span>
 									{description && (
 										<span className="text-[10px] text-gray-500 text-center line-clamp-1 opacity-80 px-1">
 											{description}
@@ -200,6 +215,8 @@ function FolderIconComponent({
 					</Card>
 				</div>
 			</div>
+
+			<MoveItemDialog itemId={id} open={moveOpen} onOpenChange={setMoveOpen} />
 
 			{/* Confirm delete */}
 			<AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

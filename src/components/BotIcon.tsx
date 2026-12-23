@@ -8,7 +8,9 @@ import {
 	SquareMenuIcon,
 	CirclePowerIcon,
 	Download,
+	FolderInput,
 } from "lucide-react";
+import MoveItemDialog from "./MoveItemDialog";
 import React, { useCallback, useEffect, useState } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -64,6 +66,7 @@ export default function BotIcon({
 	const [isPublished, setIsPublished] = useState<boolean>(false);
 	const [toggling, setToggling] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [moveOpen, setMoveOpen] = useState(false);
 	const [confirmUnpublish, setConfirmUnpublish] = useState(false);
 	const [editOpen, setEditOpen] = useState(false);
 	const [editTitle, setEditTitle] = useState(title);
@@ -244,7 +247,7 @@ export default function BotIcon({
 					className={`${isDragging ? "bg-green-400/80 rounded-lg" : ""} ${isOver ? "" : ""}`}
 				>
 					<Card
-						className={`group p-2 flex flex-col bg-[rgb(70,1,92)] gap-0 w-28 max-h-32 h-32 rounded-lg border shadow-[3px_3px_5px_rgba(0,0,0,0.5)] transition-colors ${
+						className={`group p-2 flex flex-col bg-[rgb(70,1,92)] gap-0 w-full min-w-0 max-h-32 h-32 rounded-lg border shadow-[3px_3px_5px_rgba(0,0,0,0.5)] transition-colors ${
 							isPublished
 								? "border-white hover:border-green-400"
 								: "border-red-400/80 hover:border-red-300"
@@ -289,7 +292,7 @@ export default function BotIcon({
 									</DropdownMenu.Trigger>
 									<DropdownMenu.Content
 										onClick={(e) => e.stopPropagation()}
-										className="absolute shadow-[3px_3px_5px_rgba(0,0,0,0.5)] -right-4 -top-1.5 bg-gray-600 flex flex-col w-28 max-w-28 z-10 rounded-sm p-1"
+										className="absolute shadow-[3px_3px_5px_rgba(0,0,0,0.5)] right-0 -top-1.5 bg-gray-600 flex flex-col w-32 max-w-32 z-50 rounded-sm p-1"
 									>
 										<DropdownMenu.Item
 											className=" flex w-full text-sm text-white items-center justify-between gap-1 text-left cursor-pointer"
@@ -311,6 +314,10 @@ export default function BotIcon({
 										>
 											<FolderPen className="w-3 h-3" />
 											<span className="text-left flex flex-1">Editar</span>
+										</DropdownMenu.Item>
+										<DropdownMenu.Separator className="w-full h-0 flex border border-gray-700/20" />
+										<DropdownMenu.Item className="flex min-h-10 w-full text-sm text-white items-center justify-between gap-1 text-left cursor-pointer" onSelect={(e) => { e.preventDefault(); setMoveOpen(true); }}>
+											<FolderInput className="w-3 h-3" /><span className="text-left flex flex-1">Mover para...</span>
 										</DropdownMenu.Item>
 										<DropdownMenu.Separator className="w-full h-0 flex border border-gray-700/20" />
 										<DropdownMenu.Item
@@ -335,7 +342,7 @@ export default function BotIcon({
 							>
 								<span className="text-2xl ">{emojiIcon || "🤖"}</span>
 								<div className="flex flex-col items-center gap-0">
-									<span className={`text-sm font-medium text-center line-clamp-1 ${isPublished ? "text-white" : "text-red-300"}`}>
+									<span className={`w-full break-words text-sm font-medium text-center line-clamp-2 ${isPublished ? "text-white" : "text-red-300"}`}>
 										{title}
 									</span>
 									{description && (
@@ -349,6 +356,8 @@ export default function BotIcon({
 					</Card>
 				</div>
 			</div>
+
+			{id && <MoveItemDialog itemId={id} open={moveOpen} onOpenChange={setMoveOpen} />}
 
 			{/* Confirm delete */}
 			<AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

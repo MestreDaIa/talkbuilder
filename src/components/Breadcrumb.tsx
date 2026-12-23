@@ -46,13 +46,13 @@ export default function Breadcrumb() {
   }
 
   return (
-    <div className="flex h-full min-w-0 w-full items-center gap-2 overflow-hidden">
+    <div className="flex h-full min-w-0 w-full items-center gap-1 overflow-hidden">
       {folderId && (
         <button className="z-10 mx-[3px] shrink-0 flex items-center justify-center" onClick={handleBack} title="Voltar uma pasta" aria-label="Voltar uma pasta">
           <ArrowLeft className="w-7 h-7 rounded-lg border p-1 text-white bg-gray-500/50 shadow-black shadow-[2px_3px_6px_-1px]" />
         </button>
       )}
-      <div className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:thin]">
+      <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm overflow-y-hidden whitespace-nowrap [scrollbar-width:thin]">
       {path.map((folder) => (
         <div
           className="flex shrink-0 items-center justify-center relative text-gray-500 font-semibold cursor-pointer whitespace-nowrap"
