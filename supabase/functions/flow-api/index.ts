@@ -93,19 +93,76 @@ async function authenticateFlowRequest(req, opts = {}) {
   return { ctx: { keyId: row.key_id, workspaceId: row.workspace_id, scopes, ip, userAgent, supabase } };
 }
 
-function mapInstance(row) {
+function firstString(...values) {
+  for (const v of values) if (typeof v === "string" && v.trim()) return v.trim();
+  return null;
+}
+function evolutionNameOf(src) {
+  const s = src || {};
+  return firstString(s.evolution_instance_name, s.evolutionInstanceName, s.instance?.evolution_instance_name,
+    s.settings?.evolution_instance_name, s.settings?.evolutionInstanceName, s.metadata?.evolution_instance_name,
+    s.instance_name, s.instanceName, s.instance?.instanceName, s.instance?.instance_name, s.name, s.instance?.name);
+}
+function waInstanceIdOf(src) {
+  const s = src || {};
+  const cand = firstString(s.wa_instance_id, s.waInstanceId, s.instance_uuid, s.instanceUuid,
+    s.settings?.wa_instance_id, s.settings?.id, s.settings?.uuid, s.instance?.id, s.id, s.uuid);
+  // Só devolve UUID do wa-service; id local do Flow não é wa_instance_id.
+  return cand && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cand) ? cand : null;
+}
+function mapInstance(row, waCtx = {}) {
   const settings = row.settings || {};
+  const evolution = evolutionNameOf(row);
   return {
-    id: row.id,
-    name: row.name ?? row.instance_name ?? null,
-    instance_name: row.instance_name ?? null,
-    status: row.status ?? null,
+    id: row.id ?? waInstanceIdOf(row),
+    name: row.name ?? row.instance_name ?? evolution ?? null,
+    instance_name: row.instance_name ?? evolution ?? null,
+    evolution_instance_name: evolution,
+    wa_instance_id: waInstanceIdOf(row),
+    wa_tenant_id: waCtx.wa_tenant_id ?? null,
+    wa_product: waCtx.wa_product ?? null,
+    wa_product_tenant_id: waCtx.wa_product_tenant_id ?? null,
+    booking_company_id: waCtx.booking_company_id ?? null,
+    status: row.status ?? settings.status ?? settings.state ?? null,
     connection_state: settings.connection_state ?? settings.state ?? row.status ?? null,
     phone_number: settings.phone_number ?? settings.number ?? settings.wa_number ?? settings.owner ?? null,
     last_connected_at: settings.last_connected_at ?? settings.connected_at ?? settings.lastConnectedAt ?? null,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
+    created_at: row.created_at ?? null,
+    updated_at: row.updated_at ?? null,
   };
+}
+
+// Contrato Booking<->Flow: workspace provisionado usa o MESMO tenant do
+// Booking no wa-service (product=booking, product_tenant_id=company_id,
+// vínculo em booking_workspace_links). GET /v1/instances lista o inventário
+// desse tenant (inclui instâncias criadas no Booking, mesmo offline, sem
+// filtro de status) mesclado com as linhas locais, sempre com
+// wa_tenant_id/wa_instance_id/evolution_instance_name por instância.
+async function resolveWaContext(supabase, workspaceId) {
+  const [{ data: ws }, { data: link }] = await Promise.all([
+    supabase.from("workspaces").select("id, slug, wa_service_tenant_id, wa_service_api_key").eq("id", workspaceId).maybeSingle(),
+    supabase.from("booking_workspace_links").select("external_company_id").eq("source", "booking").eq("workspace_id", workspaceId).maybeSingle(),
+  ]);
+  const companyId = link?.external_company_id ? String(link.external_company_id) : null;
+  return {
+    ws,
+    wa_tenant_id: ws?.wa_service_tenant_id ?? null,
+    wa_api_key: ws?.wa_service_api_key ?? null,
+    wa_product: companyId ? "booking" : "flow",
+    wa_product_tenant_id: companyId || workspaceId,
+    booking_company_id: companyId,
+  };
+}
+async function fetchWaInventory(waCtx) {
+  if (!waCtx.wa_api_key) return [];
+  const base = (Deno.env.get("WA_SERVICE_URL") || "https://wa.zailom.com").replace(/\/$/, "");
+  const res = await fetch(`${base}/v1/instances/all-instances`, {
+    headers: { Authorization: `Bearer ${waCtx.wa_api_key}` },
+  });
+  if (!res.ok) throw new Error(`wa-service ${res.status}`);
+  const payload = await res.json().catch(() => null);
+  const arr = Array.isArray(payload) ? payload : payload?.data || payload?.instances || payload?.items || [];
+  return Array.isArray(arr) ? arr : [];
 }
 
 function mapWorkspace(ws, ownerProfile) {
@@ -177,7 +234,32 @@ Deno.serve(async (req) => {
         .select("id, instance_name, name, status, settings, created_at, updated_at")
         .eq("workspace_id", workspaceId).order("updated_at", { ascending: false }).limit(200);
       if (error) return jsonResponse({ error: error.message }, 500);
-      return jsonResponse({ data: (data || []).map(mapInstance) });
+      const waCtx = await resolveWaContext(supabase, workspaceId);
+      let remote = [];
+      let remoteError = null;
+      try { remote = await fetchWaInventory(waCtx); } catch (e) { remoteError = String(e?.message || e); }
+      const byKey = new Map();
+      for (const row of data || []) {
+        const mapped = mapInstance(row, waCtx);
+        byKey.set((mapped.evolution_instance_name || mapped.wa_instance_id || mapped.id || "").toLowerCase(), mapped);
+      }
+      // Inventário do tenant compartilhado: entra tudo, inclusive offline e
+      // instância criada no Booking que ainda não tem linha local no Flow.
+      for (const item of remote) {
+        const mapped = mapInstance({ ...item, settings: item?.settings || item }, waCtx);
+        const key = (mapped.evolution_instance_name || mapped.wa_instance_id || mapped.id || "").toLowerCase();
+        if (!key) continue;
+        const existing = byKey.get(key);
+        byKey.set(key, existing ? { ...existing, ...mapped, id: existing.id } : mapped);
+      }
+      return jsonResponse({
+        data: [...byKey.values()],
+        wa_tenant_id: waCtx.wa_tenant_id,
+        wa_product: waCtx.wa_product,
+        wa_product_tenant_id: waCtx.wa_product_tenant_id,
+        booking_company_id: waCtx.booking_company_id,
+        ...(remoteError ? { wa_inventory_error: remoteError } : {}),
+      });
     }
 
     // GET /v1/instances/:id
@@ -191,7 +273,8 @@ Deno.serve(async (req) => {
         .eq("workspace_id", workspaceId).eq("id", instanceId).maybeSingle();
       if (error) return jsonResponse({ error: error.message }, 500);
       if (!data) return jsonResponse({ error: "Instância não encontrada" }, 404);
-      return jsonResponse({ data: mapInstance(data) });
+      const waCtx = await resolveWaContext(supabase, workspaceId);
+      return jsonResponse({ data: mapInstance(data, waCtx), wa_tenant_id: waCtx.wa_tenant_id, wa_product: waCtx.wa_product, wa_product_tenant_id: waCtx.wa_product_tenant_id, booking_company_id: waCtx.booking_company_id });
     }
 
     // GET /v1/bots (?all=1 inclui rascunhos)

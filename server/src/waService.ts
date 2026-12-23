@@ -326,6 +326,9 @@ export async function diagnoseWorkspace(workspaceId: string, workspaceSlug?: str
     out.product_tenant_id = out.booking_company_id || workspaceId;
     const creds = await getWorkspaceCredentials(workspaceId, workspaceSlug);
     out.tenant_id = creds.tenantId;
+    out.wa_tenant_id = creds.tenantId;
+    out.wa_product = out.product;
+    out.wa_product_tenant_id = out.product_tenant_id;
     out.api_key_prefix = String(creds.apiKey || "").slice(0, 12);
     const list = await waApi(creds.apiKey).listInstances();
     const arr: any[] = Array.isArray(list) ? list : (list as any)?.data || (list as any)?.instances || [];

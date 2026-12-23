@@ -275,5 +275,30 @@ Deno.serve(async req => {
     });
     if (saveError) return json(500, { success: false, error: "Falha ao salvar API Key", details: saveError.message }, origin);
   }
-  return json(200, { success: true, workspace_id: workspaceId, api_key: apiKey, user_id: userId }, origin);
+  // Contrato wa: Booking pode enviar wa_tenant_id (tenant dele no wa-service);
+// persistimos para o Flow usar/devolver o mesmo tenant. Sem ele, o tenant é
+  // determinístico: product=booking, product_tenant_id=company_id (criado/
+  // resolvido pelo servidor Flow no primeiro uso de WhatsApp).
+  let waTenantId: string | null = null;
+  {
+    const { data: wsWa } = await admin.from("workspaces")
+      .select("wa_service_tenant_id").eq("id", workspaceId).maybeSingle();
+    waTenantId = wsWa?.wa_service_tenant_id ?? null;
+    const incomingWaTenant = typeof body.wa_tenant_id === "string" && body.wa_tenant_id.trim()
+      ? body.wa_tenant_id.trim() : null;
+    if (incomingWaTenant && incomingWaTenant !== waTenantId) {
+      await admin.from("workspaces")
+        .update({ wa_service_tenant_id: incomingWaTenant, wa_service_api_key: null })
+        .eq("id", workspaceId);
+      waTenantId = incomingWaTenant;
+    }
+  }
+  return json(200, {
+    success: true, workspace_id: workspaceId, flow_workspace_id: workspaceId,
+    api_key: apiKey, user_id: userId,
+    wa_tenant_id: waTenantId,
+    wa_product: isBooking ? "booking" : "flow",
+    wa_product_tenant_id: isBooking ? String(body.company_id) : workspaceId,
+    booking_company_id: isBooking ? String(body.company_id) : null,
+  }, origin);
 });
