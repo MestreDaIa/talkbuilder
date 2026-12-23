@@ -9,7 +9,7 @@ import { useAuth } from "../context/AuthContext";
 import { folderRoute, botRoute, folderIdFromPath, rememberBotBackRoute, workspaceRoot } from "../lib/workspaceRoutes";
 import { sortByIndex } from "../lib/workspaceOrder";
 
-export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle = true, compact = false }: { onToggleMenu?: () => void; showMenuToggle?: boolean; compact?: boolean }) {
+export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle = true, compact = false, expanded = false }: { onToggleMenu?: () => void; showMenuToggle?: boolean; compact?: boolean; expanded?: boolean }) {
 	const { items } = useWorkspace();
 	const router = useNavigate();
 	
@@ -71,10 +71,10 @@ export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle 
 	return (
 		<div
 			ref={setNodeRef}
-			className={`${compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-28 min-w-28 max-w-28 sm:w-32 sm:min-w-32 sm:max-w-32 md:w-36 md:min-w-36 md:max-w-36"} flex shrink-0 bg-gray-800 h-full min-h-0 overflow-hidden`}
+			className={`${expanded ? "w-full min-w-0 max-w-none" : compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-28 min-w-28 max-w-28 sm:w-32 sm:min-w-32 sm:max-w-32 md:w-36 md:min-w-36 md:max-w-36"} flex shrink-0 bg-gray-800 ${expanded ? "h-auto" : "h-full min-h-0"} overflow-hidden`}
 			style={{ userSelect: "none" }}
 		>
-			<div className="w-full min-w-0 min-h-0 flex-1 flex flex-col pt-14 min-[840px]:pt-2 px-1 sm:px-2 pb-6 gap-2 overflow-x-hidden overflow-y-auto overscroll-contain">
+			<div className={`w-full min-w-0 min-h-0 flex-1 flex flex-col ${expanded ? "pt-2" : "pt-14 min-[840px]:pt-2"} px-1 sm:px-2 pb-6 gap-2 overflow-x-hidden overflow-y-auto overscroll-contain`}>
 				{showMenuToggle && (
 				<button type="button" onClick={onToggleMenu} title="Abrir menu Workspace" aria-label="Abrir menu Workspace" className="sticky top-0 z-10 flex min-[840px]:hidden h-8 w-full shrink-0 items-center justify-center rounded-md border border-white/10 bg-gray-900 text-gray-200 hover:bg-gray-700">
 					<Menu className="h-4 w-4" />

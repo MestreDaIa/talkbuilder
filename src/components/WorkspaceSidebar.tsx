@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, Boxes, BookOpen, ChevronLeft, ChevronRight, Home, LogOut, Plug, Settings2, UserRound } from "lucide-react";
+import { Activity, AlertTriangle, Boxes, BookOpen, ChevronLeft, ChevronRight, Home, LogOut, Plug, Settings2, UserRound, X } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { configsRoute, perfilRoute, workspaceRoot } from "../lib/workspaceRoutes";
@@ -15,7 +15,7 @@ function publicWorkspaceName(name?: string | null, slug?: string | null): string
   return fromSlug || "Meu workspace";
 }
 
-export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mobile?: boolean; onMobileClose?: () => void }) {
+export default function WorkspaceSidebar({ mobile = false, onMobileClose, embeddedDrawer = false }: { mobile?: boolean; onMobileClose?: () => void; embeddedDrawer?: boolean }) {
   const { flags } = useEmbed();
   const [collapsed, setCollapsed] = useState(false);
   const { profile, currentWorkspace, signOut, user } = useAuth();
@@ -80,8 +80,8 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
   }
 
   return (
-    <aside className={`${mobile ? "w-[220px] max-w-[78vw]" : isCollapsed ? "w-[64px]" : "w-[220px]"} shrink-0 border-r border-white/10 bg-[#08060d] text-white h-full min-h-0 flex flex-col overflow-hidden transition-[width] duration-200`}>
-      <div className={`flex items-center border-b border-white/10 h-[72px] ${isCollapsed ? "justify-center px-2" : "justify-between px-4"} ${mobile ? "pl-14" : ""}`}>
+    <aside className={`${embeddedDrawer ? "w-full" : mobile ? "w-[220px] max-w-[78vw]" : isCollapsed ? "w-[64px]" : "w-[220px]"} shrink-0 border-r border-white/10 bg-[#08060d] text-white ${embeddedDrawer ? "h-auto" : "h-full min-h-0"} flex flex-col overflow-hidden transition-[width] duration-200`}>
+      <div className={`flex items-center border-b border-white/10 h-[72px] ${isCollapsed ? "justify-center px-2" : "justify-between px-4"} ${mobile && !embeddedDrawer ? "pl-14" : ""}`}>
         {!isCollapsed && (
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">Workspace</div>
@@ -91,10 +91,10 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
         <button
           type="button"
           onClick={() => mobile ? onMobileClose?.() : setCollapsed((value) => !value)}
-          title={isCollapsed ? "Expandir sidebar" : "Recolher sidebar"}
+          title={mobile ? "Fechar menu" : isCollapsed ? "Expandir sidebar" : "Recolher sidebar"}
           className="h-9 w-9 shrink-0 rounded-lg flex items-center justify-center text-white/65 hover:bg-white/10 hover:text-white transition-colors"
         >
-          {mobile ? <ChevronLeft className="h-5 w-5" /> : isCollapsed ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+          {embeddedDrawer ? <X className="h-5 w-5" /> : mobile ? <ChevronLeft className="h-5 w-5" /> : isCollapsed ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
         </button>
       </div>
 
