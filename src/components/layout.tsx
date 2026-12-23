@@ -237,7 +237,7 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 						</div>
 					)}
 					{/* Embed: sem hambúrguer/trilho próprios. A sidebar expandida
-					    (itens do workspace + pastas/bots com submenus por clique)
+					    (itens do workspace; pastas/bots ficam na coluna própria da tela de Fluxos)
 					    só aparece quando o Booking pede via postMessage. */}
 					{isEmbedded && embedMenuOpen && (
 						<div className="absolute inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menu do Flow">
@@ -251,24 +251,6 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 								</div>
 								<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 									<WorkspaceSidebar mobile embeddedDrawer onMobileClose={closeEmbedMenu} />
-									{showFoldersSidebar && (
-										<div className="border-t border-white/10">
-											<div className="px-4 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">Pastas e bots</div>
-											<div className="flex items-stretch">
-												<div className="min-w-0 flex-1">
-													<FoldersSidebarNavigation expanded showMenuToggle={false} />
-												</div>
-												{showAddControls && (
-													<aside className="w-16 min-w-16 shrink-0 overflow-y-auto px-1 py-4">
-														<AddOptionToolbar
-															onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
-															onAddBot={() => { setAddOption("bot"); setOpenModalADD(true); }}
-														/>
-													</aside>
-												)}
-											</div>
-										</div>
-									)}
 								</div>
 							</div>
 						</div>
@@ -291,9 +273,9 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 							{mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
 						</button>
 					)}
-					{showFoldersSidebar && !isEmbedded && (
+					{showFoldersSidebar && (
 						<>
-							<FoldersSidebarNavigation showMenuToggle={false} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
+							<FoldersSidebarNavigation showMenuToggle={false} embedded={isEmbedded} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
 							{showAddControls && <aside className="w-16 min-w-16 sm:w-24 sm:min-w-24 md:w-32 md:min-w-32 shrink-0 h-full overflow-y-auto px-1 sm:px-2 py-8 sm:py-16">
 								<AddOptionToolbar
 									onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
@@ -303,7 +285,7 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 						</>
 					)}
 					<main className="flex flex-1 min-w-0 flex-col overflow-hidden">
-						{showFoldersSidebar && (!isEmbedded || showBreadcrumb) && (
+						{showFoldersSidebar && (
 							<div className="flex h-[53px] min-h-[53px] shrink-0 items-center overflow-hidden border-b border-white/10 px-3 py-[3px]">
 								{showBreadcrumb && <div className="min-w-0 flex-1 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-200"><Breadcrumb /></div>}
 							</div>
