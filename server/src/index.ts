@@ -25,6 +25,7 @@ const ALLOWED_HEADERS = [
   "Authorization",
   "apikey",
   "x-workspace-id",
+  "x-workspace-slug",
   "x-user-id",
   "x-api-key",
   "x-client-info",
@@ -395,6 +396,12 @@ async function requireWorkspace(req: Request, res: Response): Promise<{ workspac
       .eq("id", workspaceId)
       .maybeSingle();
     if (ws?.owner_id === userId) allowed = true;
+    if (!allowed) {
+      const { data: member } = await supabase
+        .from("workspace_members").select("workspace_id")
+        .eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
+      if (member) allowed = true;
+    }
   }
   if (!allowed) {
     const { data: prof } = await supabase
@@ -413,7 +420,7 @@ function waRoute(handler: (req: Request, res: Response, api: ReturnType<typeof w
     const ctx = await requireWorkspace(req, res);
     if (!ctx) return;
     try {
-      const creds = await getWorkspaceCredentials(ctx.workspaceId);
+      const creds = await getWorkspaceCredentials(ctx.workspaceId, (req.headers["x-workspace-slug"] as string) || null);
       const api = waApi(creds.apiKey);
       await handler(req, res, api);
     } catch (err: any) {
@@ -428,7 +435,7 @@ app.post("/api/wa/reprovision", async (req: Request, res: Response) => {
   const ctx = await requireWorkspace(req, res);
   if (!ctx) return;
   try {
-    const creds = await reprovisionWorkspace(ctx.workspaceId);
+    const creds = await reprovisionWorkspace(ctx.workspaceId, (req.headers["x-workspace-slug"] as string) || null);
     invalidateChannelRoute();
     res.json({ ok: true, tenant_id: creds.tenantId });
   } catch (err: any) {
@@ -442,7 +449,7 @@ app.post("/api/wa/reprovision", async (req: Request, res: Response) => {
 app.get("/api/wa/diagnose", async (req: Request, res: Response) => {
   const ctx = await requireWorkspace(req, res);
   if (!ctx) return;
-  res.json(await diagnoseWorkspace(ctx.workspaceId));
+  res.json(await diagnoseWorkspace(ctx.workspaceId, (req.headers["x-workspace-slug"] as string) || null));
 });
 
 app.get("/api/wa/instances", waRoute(async (_req, res, api) => {

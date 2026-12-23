@@ -56,6 +56,13 @@ async function ensureFlowDnsRecord(input: string): Promise<{ hostname: string; r
 }
 
 
+
+function publicWorkspaceName(name:unknown,slug:unknown):string{
+  const cleaned=String(name??"").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"").replace(/\s+/g," ").trim().replace(/\s*Workspace$/i,"").trim();
+  if(cleaned) return cleaned;
+  const fromSlug=String(slug??"").replace(/^flow-/,"").split("-").filter(Boolean).map((w:string)=>w.charAt(0).toUpperCase()+w.slice(1)).join(" ");
+  return fromSlug||"Empresa";
+}
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
 Deno.serve(async req=>{
@@ -121,5 +128,5 @@ Deno.serve(async req=>{
     row.hostname=resolvedIdentifier;
   }
 
-  return reply({success:true,workspace_id:row.workspace_id,workspace_slug:row.workspace_slug,workspace_name:row.workspace_name,hostname:row.hostname,workspace_source:row.workspace_source});
+  return reply({success:true,workspace_id:row.workspace_id,workspace_slug:row.workspace_slug,workspace_name:publicWorkspaceName(row.workspace_name,row.workspace_slug),hostname:row.hostname,workspace_source:row.workspace_source});
 });

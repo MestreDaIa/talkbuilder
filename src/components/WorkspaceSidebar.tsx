@@ -8,6 +8,13 @@ import { configsRoute, perfilRoute, workspaceRoot } from "../lib/workspaceRoutes
 import { useEmbed } from "../context/EmbedContext";
 import { getSupabase } from "../lib/supabaseClient";
 
+function publicWorkspaceName(name?: string | null, slug?: string | null): string {
+  const cleaned = String(name ?? "").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "").replace(/\s+/g, " ").trim().replace(/\s*Workspace$/i, "").trim();
+  if (cleaned) return cleaned;
+  const fromSlug = String(slug ?? "").replace(/^flow-/, "").split("-").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  return fromSlug || "Meu workspace";
+}
+
 export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mobile?: boolean; onMobileClose?: () => void }) {
   const { flags } = useEmbed();
   const [collapsed, setCollapsed] = useState(false);
@@ -78,7 +85,7 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
         {!isCollapsed && (
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">Workspace</div>
-            <div className="mt-1 truncate text-sm font-semibold">{currentWorkspace?.name ?? profile?.display_name ?? "Meu workspace"}</div>
+            <div className="mt-1 truncate text-sm font-semibold">{publicWorkspaceName(currentWorkspace?.name ?? profile?.display_name, slug)}</div>
           </div>
         )}
         <button
@@ -96,7 +103,7 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
           <button
             key={label}
             type="button"
-            onClick={() => navigate(path)}
+            onClick={() => { navigate(path); if (mobile) onMobileClose?.(); }}
             title={isCollapsed ? label : undefined}
             className={`relative w-full flex items-center rounded-lg py-2.5 text-sm transition-colors ${isCollapsed ? "justify-center px-0" : "gap-3 px-3 text-left"} ${
               isActive(path, label)
@@ -119,7 +126,7 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
         {flags.showProfile && (
           <button
             type="button"
-            onClick={() => navigate(perfilRoute(slug))}
+            onClick={() => { navigate(perfilRoute(slug)); if (mobile) onMobileClose?.(); }}
             title={isCollapsed ? "Perfil" : undefined}
             className={`w-full flex items-center rounded-lg py-2.5 text-sm text-white/65 hover:bg-white/5 hover:text-white transition-colors ${isCollapsed ? "justify-center px-0" : "gap-3 px-3 text-left"}`}
           >
@@ -130,7 +137,7 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
 
         <button
           type="button"
-          onClick={() => navigate(configsRoute(slug))}
+          onClick={() => { navigate(configsRoute(slug)); if (mobile) onMobileClose?.(); }}
           title={isCollapsed ? "Configurações" : undefined}
           className={`w-full flex items-center rounded-lg py-2.5 text-sm text-white/65 hover:bg-white/5 hover:text-white transition-colors ${isCollapsed ? "justify-center px-0" : "gap-3 px-3 text-left"}`}
         >

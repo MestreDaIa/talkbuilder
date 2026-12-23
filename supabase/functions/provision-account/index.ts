@@ -84,6 +84,16 @@ function cleanSlug(value: unknown) {
   return String(value ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+
+function publicWorkspaceName(body:any,slug:string):string{
+  const raw=String(body?.company_name||body?.workspace_name||body?.display_name||"").trim();
+  const cleaned=raw.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"").replace(/\s+/g," ").trim();
+  if(cleaned) return cleaned;
+  const fromSlug=slug.replace(/^flow-/,"").split("-").filter(Boolean).map((w:string)=>w.charAt(0).toUpperCase()+w.slice(1)).join(" ");
+  return fromSlug||"Empresa";
+}
+function nameExposesEmail(name:unknown):boolean{return /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(String(name??""));}
+
 Deno.serve(async req => {
   const origin = req.headers.get("origin");
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -153,7 +163,7 @@ Deno.serve(async req => {
       if (bySlug?.id) workspaceId = bySlug.id;
       else {
         const { data: created, error: createError } = await admin.from("workspaces")
-          .insert({ name: `${body.display_name || email} Workspace`, slug, owner_id: userId }).select("id").single();
+          .insert({ name: publicWorkspaceName(body, slug), slug, owner_id: userId }).select("id").single();
         if (createError || !created) return json(500, { success: false, error: "Falha ao criar workspace", details: createError?.message }, origin);
         workspaceId = created.id;
       }
@@ -177,12 +187,20 @@ Deno.serve(async req => {
     workspaceId = existing?.id ?? null;
     if (!workspaceId) {
       const { data: created, error } = await admin.from("workspaces")
-        .insert({ name: `${body.display_name || email} Workspace`, slug, owner_id: userId }).select("id").single();
+        .insert({ name: publicWorkspaceName(body, slug), slug, owner_id: userId }).select("id").single();
       if (error || !created) return json(500, { success: false, error: "Falha ao criar workspace standalone", details: error?.message }, origin);
       workspaceId = created.id;
     }
   }
   if (!workspaceId) return json(500, { success: false, error: "Workspace não resolvido" }, origin);
+  // Workspace antigo pode ter nascido como "<email> Workspace": renomeia para
+  // o nome público da empresa (nunca e-mail) já no reprovisionamento.
+  {
+    const { data: currentWs } = await admin.from("workspaces").select("name").eq("id", workspaceId).maybeSingle();
+    if (currentWs && nameExposesEmail(currentWs.name)) {
+      await admin.from("workspaces").update({ name: publicWorkspaceName(body, slug) }).eq("id", workspaceId);
+    }
+  }
 
   // Senha contextual por empresa/workspace; nunca gravar ou atualizar senha no Auth.
   if (password || passwordHash) {

@@ -145,7 +145,7 @@ function remoteInstanceName(remote: any): string | null {
 }
 
 export default function IntegrationsSettings() {
-  const { flags } = useEmbed();
+  const { flags, mode: embedMode, host: embedHost } = useEmbed();
   const { toast } = useToast();
   const { currentWorkspace, profile } = useAuth();
   
@@ -168,7 +168,28 @@ export default function IntegrationsSettings() {
   const [pollInterval, setPollInterval] = useState<NodeJS.Timeout | null>(null);
   const [selectedInstanceForConfig, setSelectedInstanceForConfig] = useState<string | null>(null);
   const autoSyncAttemptedRef = useRef<string | null>(null);
-  const isBookingWorkspace = Boolean(profile?.embed_company_id || profile?.embed_source === "booking");
+  // O vínculo Booking vive em booking_workspace_links (service-role only) e
+  // NÃO em profiles.embed_company_id: detectar só pelo perfil fazia a tela
+  // tratar workspace provisionado como standalone (sem reprovision, com
+  // tombstones escondendo a instância do Booking). Fontes válidas: sessão
+  // embed do Booking, perfil legado, ou diagnóstico do servidor (que lê a
+  // tabela de vínculo). Sem provisionamento, diagnose retorna company null
+  // e nada sincroniza com o Booking.
+  const [diagnosedBooking, setDiagnosedBooking] = useState(false);
+  const isBookingWorkspace = Boolean(
+    diagnosedBooking ||
+    (embedMode === "embedded" && embedHost === "booking") ||
+    profile?.embed_company_id ||
+    profile?.embed_source === "booking"
+  );
+  useEffect(() => {
+    if (!currentWorkspace?.id) return;
+    let cancelled = false;
+    evoApi.diagnose()
+      .then((diag: any) => { if (!cancelled) setDiagnosedBooking(Boolean(diag?.booking_company_id)); })
+      .catch(() => { if (!cancelled) setDiagnosedBooking(false); });
+    return () => { cancelled = true; };
+  }, [currentWorkspace?.id]);
 
   useEffect(() => {
     const cfg = getSupabaseConfig();
@@ -188,7 +209,7 @@ export default function IntegrationsSettings() {
   useEffect(() => {
     if (!currentWorkspace?.id) return;
     void loadWhatsappConnections({ syncRemote: true, allowAutoProvision: true });
-  }, [currentWorkspace?.id, profile?.embed_company_id, profile?.embed_source]);
+  }, [currentWorkspace?.id, profile?.embed_company_id, profile?.embed_source, isBookingWorkspace]);
 
   useEffect(() => {
     if (!currentWorkspace?.id) return;

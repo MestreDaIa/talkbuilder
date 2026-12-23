@@ -7,7 +7,7 @@ import {
 	DialogTitle,
 } from "../components/ui/dialog";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useWorkspace, WorkspaceProvider } from "../context/WorkspaceContext";
@@ -20,6 +20,7 @@ import WorkspaceSidebar from "./WorkspaceSidebar";
 import AddOptionToolbar from "./AddOptionToolbar";
 import Breadcrumb from "./Breadcrumb";
 import Header from "./Header";
+import { Menu } from "lucide-react";
 import { Toaster } from "./ui/toaster";
 import { folderIdFromPath } from "../lib/workspaceRoutes";
 import { nextIndexFor } from "../lib/workspaceOrder";
@@ -62,6 +63,8 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 		
 			const [openModalADD, setOpenModalADD] = useState(false);
 			const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+			// Fecha o menu mobile ao navegar (inclusive dentro do embed).
+			useEffect(() => { setMobileMenuOpen(false); }, [pathname]);
 			const [addOption, setAddOption] = useState<"folder" | "bot">("folder");
 		
 			const [folderName, setFolderName] = useState("");
@@ -139,6 +142,17 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 							<button type="button" aria-label="Fechar menu" className="absolute inset-0 bg-black/55" onClick={() => setMobileMenuOpen(false)} />
 							<div className="relative z-10 h-full min-h-0 shadow-2xl"><WorkspaceSidebar mobile onMobileClose={() => setMobileMenuOpen(false)} /></div>
 						</div>
+					)}
+					{showWorkspaceNavigation && !showFoldersSidebar && (
+						<button
+							type="button"
+							aria-label="Abrir menu Workspace"
+							title="Abrir menu Workspace"
+							onClick={() => setMobileMenuOpen(true)}
+							className="absolute left-3 top-3 z-40 flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#08060d] text-white shadow-lg min-[840px]:hidden"
+						>
+							<Menu className="h-5 w-5" />
+						</button>
 					)}
 					{showFoldersSidebar && (
 						<>

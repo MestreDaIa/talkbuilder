@@ -12,6 +12,14 @@ import { useToast } from "../../hooks/use-toast";
 const schema=z.object({email:z.string().trim().email("Email inválido").max(255),password:z.string().min(8,"Senha deve ter ao menos 8 caracteres").max(72)});
 type Tenant={workspace_id:string;workspace_slug:string;workspace_name:string;hostname:string|null;workspace_source:string};
 const ROOT_HOST="flow-builder.zailom.com";
+const EMAIL_RE=/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+function publicWorkspaceName(name?:string|null,slug?:string|null):string{
+ const cleaned=String(name??"").replace(EMAIL_RE,"").replace(/\s+/g," ").trim().replace(/\s*Workspace$/i,"").trim();
+ if(cleaned) return cleaned;
+ const fromSlug=String(slug??"").replace(/^flow-/,"").split("-").filter(Boolean).map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" ");
+ return fromSlug||"Empresa";
+}
+
 
 export default function LoginPage(){
  const location=useLocation(),navigate=useNavigate(),{toast}=useToast();
@@ -32,7 +40,7 @@ export default function LoginPage(){
    const supabase=getSupabase(); if(!supabase) throw new Error("Supabase não configurado.");
    const {data,error}=await supabase.functions.invoke("resolve-flow-tenant",{body:{identifier:normalized}});
    if(error||!data?.success) throw new Error(data?.error||error?.message||"Empresa não encontrada.");
-   setTenant(data as Tenant);setIdentifier(normalized);setStage("credentials");
+   setTenant(data as Tenant);setIdentifier(normalized);setEmail("");setPassword("");setStage("credentials");
   }catch(err:any){setTenant(null);toast({title:"Empresa não localizada",description:err?.message||"Confira o endereço informado.",variant:"destructive"});}
   finally{setResolving(false);}
  }
@@ -71,8 +79,8 @@ export default function LoginPage(){
       <div><Label htmlFor="tenant">Domínio ou identificador da empresa</Label><Input id="tenant" value={identifier} onChange={e=>setIdentifier(e.target.value)} placeholder="flow-empresa.zailom.com" required autoFocus/></div>
       <Button type="submit" className="w-full" disabled={resolving}>{resolving?"Validando...":"Continuar"}</Button>
      </form>:<form onSubmit={handleSubmit} className="space-y-4">
-      {window.location.hostname.toLowerCase() === ROOT_HOST && <div className="rounded-md border p-3 text-sm"><div className="font-medium">{tenant?.workspace_name}</div><div className="text-muted-foreground">{tenant?.hostname||tenant?.workspace_slug}</div><button type="button" className="mt-2 text-primary underline text-xs" onClick={()=>{setTenant(null);setStage("tenant");}}>Trocar empresa</button></div>}
-      <div><Label htmlFor="email">E-mail</Label><Input id="email" type="email" placeholder="voce@empresa.com" value={email} onChange={e=>setEmail(e.target.value)} required autoComplete="email" autoFocus/></div>
+      {window.location.hostname.toLowerCase() === ROOT_HOST && <div className="rounded-md border p-3 text-sm"><div className="font-medium">{publicWorkspaceName(tenant?.workspace_name,tenant?.workspace_slug)}</div><div className="text-muted-foreground">{tenant?.hostname||tenant?.workspace_slug}</div><button type="button" className="mt-2 text-primary underline text-xs" onClick={()=>{setTenant(null);setEmail("");setPassword("");setStage("tenant");}}>Trocar empresa</button></div>}
+      <div><Label htmlFor="email">E-mail</Label><Input id="email" type="email" placeholder="seu e-mail" value={email} onChange={e=>setEmail(e.target.value)} required autoComplete="off" name="flow-login-identifier" autoFocus/></div>
       <div><div className="flex items-center justify-between gap-3"><Label htmlFor="password">Senha</Label><Link to={"/forgot-password"+location.search} className="text-xs text-primary underline underline-offset-4">Esqueceu a senha?</Link></div><Input id="password" type="password" placeholder="••••••••" value={password} onChange={e=>setPassword(e.target.value)} required autoComplete="current-password"/></div>
       <Button type="submit" className="w-full" disabled={submitting}>{submitting?"Entrando...":"Entrar"}</Button>
       {tenant?.workspace_source === "standalone" && <p className="text-sm text-muted-foreground text-center">Ainda não tem conta? <Link to={"/signup"+location.search} className="text-primary underline">Criar conta</Link></p>}

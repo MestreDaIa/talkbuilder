@@ -185,6 +185,9 @@ function SidebarItem({
 				style={style}
 				onClick={() => {
 					if (isDragging) return;
+					// Pai com submenu: clicar abre as opções (antes só a setinha
+					// minúscula abria; no mobile/embed o clique no pai só navegava).
+					if (hasChildren && !isOpen) onToggle();
 					if (folder.type === "bot") {
 						rememberBotBackRoute(folder.id, folder.parentId ? folderRoute(slug, folder.parentId) : workspaceRoot(slug));
 						router(botRoute(slug, folder.id));
@@ -204,7 +207,7 @@ function SidebarItem({
 					{folder.title}
 				</span>
 				{hasChildren ? (
-					<span
+					<button type="button" aria-label={isOpen ? "Fechar submenu" : "Abrir submenu"} aria-expanded={isOpen} className="flex h-8 w-8 shrink-0 items-center justify-center"
 						onClick={(e) => {
 							e.stopPropagation();
 							onToggle();
@@ -215,7 +218,7 @@ function SidebarItem({
 						) : (
 							<ChevronRight className={iconClass} />
 						)}
-					</span>
+					</button>
 				) : null}
 			</div>
 			{isOpen && renderTree(folder.id, level + 1)}

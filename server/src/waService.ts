@@ -88,6 +88,7 @@ async function waFetch<T = any>(
 
 interface WorkspaceCreds {
   tenantId: string;
+  bookingCompanyId?: string | null;
   apiKey: string;
   workspaceId: string;
 }
@@ -99,10 +100,59 @@ const credsCache = new Map<string, WorkspaceCreds>();
  * Se existir, o Flow COMPARTILHA o tenant do Booking no wa-service — é assim que
  * as instâncias criadas em qualquer um dos dois produtos aparecem nos dois.
  */
-async function findBookingCompanyId(workspaceId: string): Promise<string | null> {
+async function findBookingCompanyId(workspaceId: string, workspaceSlug?: string | null): Promise<string | null> {
   if (String(process.env.WA_SHARED_TENANT || "true").toLowerCase() === "false") return null;
 
-  // 1) workspaceId pode ser o próprio user_id (1 usuário = 1 workspace lógico)
+  // CAUSA REAL do não-sincronismo (2026-12-23): o provisionamento Booking→Flow
+  // grava o vínculo em booking_workspace_links (source=booking,
+  // external_company_id=company_id, workspace_id=<workspace Flow>) e
+  // DELIBERADAMENTE não grava profiles.embed_company_id (relação N:N, ver
+  // exchange-booking-embed-token/provision-account). A correção anterior
+  // procurava só profiles.embed_company_id e ainda consultava
+  // workspace_members por workspace_id=<user_id> (direção invertida: o
+  // frontend envia x-workspace-id=user_id). Resultado: companyId sempre null,
+  // tenant flow/<user_id> em vez de booking/<company_id>, e cada produto só
+  // via a própria instância. A fonte de verdade é booking_workspace_links.
+
+  // 1) workspaceId já é o workspace Flow provisionado.
+  const { data: direct } = await supabase
+    .from("booking_workspace_links")
+    .select("external_company_id, workspace_id")
+    .eq("source", "booking")
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if ((direct as any)?.external_company_id) return String((direct as any).external_company_id);
+
+  // 2) workspaceId é o user_id (modelo atual do frontend): resolve os
+  //    workspaces dos quais ele é membro e procura o vínculo Booking deles.
+  const { data: memberships } = await supabase
+    .from("workspace_members")
+    .select("workspace_id")
+    .eq("user_id", workspaceId);
+  let memberWorkspaceIds = Array.from(
+    new Set(((memberships || []) as any[]).map((m) => m.workspace_id).filter(Boolean).map(String))
+  );
+  // Usuário pode ter várias empresas: o slug da rota atual desambigua.
+  if (workspaceSlug && memberWorkspaceIds.length > 1) {
+    const { data: slugWs } = await supabase
+      .from("workspaces")
+      .select("id")
+      .eq("slug", workspaceSlug)
+      .in("id", memberWorkspaceIds)
+      .maybeSingle();
+    if ((slugWs as any)?.id) memberWorkspaceIds = [String((slugWs as any).id)];
+  }
+  if (memberWorkspaceIds.length) {
+    const { data: links } = await supabase
+      .from("booking_workspace_links")
+      .select("external_company_id, workspace_id")
+      .eq("source", "booking")
+      .in("workspace_id", memberWorkspaceIds);
+    const hit = ((links || []) as any[]).find((l) => l?.external_company_id);
+    if (hit?.external_company_id) return String(hit.external_company_id);
+  }
+
+  // 3) Fallback legado: perfis antigos com embed_company_id gravado.
   const { data: self } = await supabase
     .from("profiles")
     .select("embed_company_id")
@@ -110,19 +160,18 @@ async function findBookingCompanyId(workspaceId: string): Promise<string | null>
     .maybeSingle();
   if ((self as any)?.embed_company_id) return String((self as any).embed_company_id);
 
-  // 2) workspace real com membros
   const { data: members } = await supabase
     .from("workspace_members")
     .select("user_id")
     .eq("workspace_id", workspaceId);
-  const ids = (members || []).map((m: any) => m.user_id).filter(Boolean);
+  const ids = ((members || []) as any[]).map((m) => m.user_id).filter(Boolean);
   if (!ids.length) return null;
   const { data: profs } = await supabase
     .from("profiles")
     .select("embed_company_id")
     .in("id", ids);
-  const hit = (profs || []).find((p: any) => p?.embed_company_id);
-  return hit?.embed_company_id ? String(hit.embed_company_id) : null;
+  const legacy = ((profs || []) as any[]).find((p) => p?.embed_company_id);
+  return legacy?.embed_company_id ? String(legacy.embed_company_id) : null;
 }
 
 
@@ -153,9 +202,13 @@ async function ensureTenant(product: string, productTenantId: string, name: stri
   return String(id);
 }
 
-export async function getWorkspaceCredentials(workspaceId: string): Promise<WorkspaceCreds> {
+export async function getWorkspaceCredentials(workspaceId: string, workspaceSlug?: string | null): Promise<WorkspaceCreds> {
+  // Resolve o vínculo ANTES do cache: se a empresa foi provisionada depois
+  // do primeiro uso, o tenant flow/<workspace> em cache não pode prevalecer.
+  const companyId = await findBookingCompanyId(workspaceId, workspaceSlug);
   const cached = credsCache.get(workspaceId);
-  if (cached) return cached;
+  if (cached && (cached.bookingCompanyId ?? null) === companyId) return cached;
+  if (cached) credsCache.delete(workspaceId);
 
   const { data: ws } = await supabase
     .from("workspaces")
@@ -182,10 +235,8 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
   // flow/<workspace> gravado antes do vínculo NÃO pode prevalecer: ele é
   // migrado para o tenant compartilhado booking/<company_id>, senão as
   // instâncias de um lado nunca aparecem no outro.
-  const companyId = await findBookingCompanyId(workspaceId);
-
   if (ws?.wa_service_tenant_id && ws?.wa_service_api_key && !companyId) {
-    const creds = { tenantId: ws.wa_service_tenant_id, apiKey: ws.wa_service_api_key, workspaceId };
+    const creds = { tenantId: ws.wa_service_tenant_id, apiKey: ws.wa_service_api_key, workspaceId, bookingCompanyId: companyId };
     credsCache.set(workspaceId, creds);
     return creds;
   }
@@ -194,7 +245,7 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
   const product = companyId ? WA_SHARED_PRODUCT : WA_PRODUCT;
   const productTenantId = companyId || workspaceId;
   const displayName =
-    (ws as any)?.name || (ws as any)?.slug || profile?.full_name || profile?.slug || profile?.email || workspaceId;
+    (ws as any)?.name || (ws as any)?.slug || profile?.full_name || profile?.slug || workspaceId;
   console.log(
     `[wa-service] provisionando tenant ${product}/${productTenantId} para workspace ${workspaceId}` +
       (companyId ? " (compartilhado com o Booking)" : "")
@@ -202,7 +253,7 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
   const tenantId = await ensureTenant(product, productTenantId, displayName);
 
   if (ws?.wa_service_tenant_id === tenantId && ws?.wa_service_api_key) {
-    const creds = { tenantId, apiKey: ws.wa_service_api_key, workspaceId };
+    const creds = { tenantId, apiKey: ws.wa_service_api_key, workspaceId, bookingCompanyId: companyId };
     credsCache.set(workspaceId, creds);
     return creds;
   }
@@ -240,7 +291,7 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
       .eq("id", rowId);
   }
 
-  const creds = { tenantId, apiKey: plaintext, workspaceId };
+  const creds = { tenantId, apiKey: plaintext, workspaceId, bookingCompanyId: companyId };
   credsCache.set(workspaceId, creds);
   return creds;
 }
@@ -251,7 +302,7 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
  * próxima chamada. Usado para migrar um workspace que já tinha tenant próprio
  * `flow/<workspace_id>` para o tenant compartilhado do Booking.
  */
-export async function reprovisionWorkspace(workspaceId: string): Promise<WorkspaceCreds> {
+export async function reprovisionWorkspace(workspaceId: string, workspaceSlug?: string | null): Promise<WorkspaceCreds> {
   credsCache.delete(workspaceId);
   const { data: memberRows } = await supabase
     .from("workspace_members").select("workspace_id").eq("user_id", workspaceId);
@@ -263,17 +314,17 @@ export async function reprovisionWorkspace(workspaceId: string): Promise<Workspa
     .from("workspaces")
     .update({ wa_service_tenant_id: null, wa_service_api_key: null })
     .in("id", rowIds);
-  return getWorkspaceCredentials(workspaceId);
+  return getWorkspaceCredentials(workspaceId, workspaceSlug);
 }
 
 /** Diagnóstico: mostra como este workspace está mapeado no wa-service. */
-export async function diagnoseWorkspace(workspaceId: string): Promise<any> {
+export async function diagnoseWorkspace(workspaceId: string, workspaceSlug?: string | null): Promise<any> {
   const out: any = { workspace_id: workspaceId, wa_service_url: WA_SERVICE_URL };
   try {
-    out.booking_company_id = await findBookingCompanyId(workspaceId);
+    out.booking_company_id = await findBookingCompanyId(workspaceId, workspaceSlug);
     out.product = out.booking_company_id ? WA_SHARED_PRODUCT : WA_PRODUCT;
     out.product_tenant_id = out.booking_company_id || workspaceId;
-    const creds = await getWorkspaceCredentials(workspaceId);
+    const creds = await getWorkspaceCredentials(workspaceId, workspaceSlug);
     out.tenant_id = creds.tenantId;
     out.api_key_prefix = String(creds.apiKey || "").slice(0, 12);
     const list = await waApi(creds.apiKey).listInstances();

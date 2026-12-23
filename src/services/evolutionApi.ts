@@ -39,6 +39,9 @@ async function waRequest<T = any>(
       ...(hasBody ? { "Content-Type": "application/json" } : {}),
       Authorization: `Bearer ${token}`,
       "x-workspace-id": workspaceId,
+      // Slug da rota atual (/<slug>/workspace/...): desambigua o vínculo
+      // Booking quando o usuário pertence a várias empresas.
+      "x-workspace-slug": window.location.pathname.split("/").filter(Boolean)[0] || "",
     },
     // Fastify rejects an empty request when Content-Type is application/json.
     // Bodyless POST/DELETE requests must omit that header.
