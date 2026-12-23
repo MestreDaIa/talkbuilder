@@ -20,7 +20,7 @@ import WorkspaceSidebar from "./WorkspaceSidebar";
 import AddOptionToolbar from "./AddOptionToolbar";
 import Breadcrumb from "./Breadcrumb";
 import Header from "./Header";
-import { Menu } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { Toaster } from "./ui/toaster";
 import { folderIdFromPath } from "../lib/workspaceRoutes";
 import { nextIndexFor } from "../lib/workspaceOrder";
@@ -137,26 +137,32 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 					{showWorkspaceNavigation && (
 						<div className="hidden min-[840px]:flex h-full min-h-0 shrink-0"><WorkspaceSidebar /></div>
 					)}
-					{showWorkspaceNavigation && mobileMenuOpen && (
+					{isWorkspaceRoute && mobileMenuOpen && (
 						<div className="absolute inset-0 z-50 flex min-[840px]:hidden">
 							<button type="button" aria-label="Fechar menu" className="absolute inset-0 bg-black/55" onClick={() => setMobileMenuOpen(false)} />
 							<div className="relative z-10 h-full min-h-0 shadow-2xl"><WorkspaceSidebar mobile onMobileClose={() => setMobileMenuOpen(false)} /></div>
 						</div>
 					)}
-					{showWorkspaceNavigation && !showFoldersSidebar && (
+										{/* Hambúrguer persistente do layout (mobile/embed): nunca desmonta
+					    ao fechar/minimizar nem ao trocar de rota — antes ele vivia
+					    dentro da sidebar de pastas, que some fora da raiz/pasta,
+					    e não havia como reabrir o menu. Fica acima do overlay
+					    (z-60) alternando abrir/fechar no mesmo botão. */}
+					{isWorkspaceRoute && (
 						<button
 							type="button"
-							aria-label="Abrir menu Workspace"
-							title="Abrir menu Workspace"
-							onClick={() => setMobileMenuOpen(true)}
-							className="absolute left-3 top-3 z-40 flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#08060d] text-white shadow-lg min-[840px]:hidden"
+							aria-label={mobileMenuOpen ? "Fechar menu Workspace" : "Abrir menu Workspace"}
+							aria-expanded={mobileMenuOpen}
+							title={mobileMenuOpen ? "Fechar menu" : "Abrir menu"}
+							onClick={() => setMobileMenuOpen((open) => !open)}
+							className="absolute left-3 top-3 z-[60] flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#08060d] text-white shadow-lg min-[840px]:hidden"
 						>
-							<Menu className="h-5 w-5" />
+							{mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
 						</button>
 					)}
 					{showFoldersSidebar && (
 						<>
-							<FoldersSidebarNavigation showMenuToggle={true} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
+							<FoldersSidebarNavigation showMenuToggle={false} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
 							{showAddControls && <aside className="w-16 min-w-16 sm:w-24 sm:min-w-24 md:w-32 md:min-w-32 shrink-0 h-full overflow-y-auto px-1 sm:px-2 py-8 sm:py-16">
 								<AddOptionToolbar
 									onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}

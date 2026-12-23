@@ -81,7 +81,7 @@ export default function WorkspaceSidebar({ mobile = false, onMobileClose }: { mo
 
   return (
     <aside className={`${mobile ? "w-[220px] max-w-[78vw]" : isCollapsed ? "w-[64px]" : "w-[220px]"} shrink-0 border-r border-white/10 bg-[#08060d] text-white h-full min-h-0 flex flex-col overflow-hidden transition-[width] duration-200`}>
-      <div className={`flex items-center border-b border-white/10 h-[72px] ${isCollapsed ? "justify-center px-2" : "justify-between px-4"}`}>
+      <div className={`flex items-center border-b border-white/10 h-[72px] ${isCollapsed ? "justify-center px-2" : "justify-between px-4"} ${mobile ? "pl-14" : ""}`}>
         {!isCollapsed && (
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">Workspace</div>
