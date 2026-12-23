@@ -230,8 +230,9 @@ export default function IntegrationsSettings() {
   const syncInstances = async () => {
     setSyncing(true);
     try {
-      // Refaz o vínculo com o wa-service (tenant compartilhado com o Zailom Booking)
-      await evoApi.reprovision();
+      // Só refaz o vínculo compartilhado se o Flow estiver provisionado ao
+      // Booking desta empresa; workspace só-Flow sincroniza o tenant próprio.
+      if (isBookingWorkspace) await evoApi.reprovision();
       const remote = await evoApi.listInstancesStrict();
       const visibleCount = await loadWhatsappConnections({ syncRemote: true, forceRemotePersist: true });
       if (!remote.length) {

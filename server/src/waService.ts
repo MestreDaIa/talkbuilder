@@ -175,14 +175,22 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
     if (!prof) throw new Error(`workspace ${workspaceId} não encontrado`);
   }
 
-  if (ws?.wa_service_tenant_id && ws?.wa_service_api_key) {
+  // Regra (Luis, 2026-12-23): só compartilha/sincroniza instâncias com o
+  // Booking se o Flow estiver provisionado para a empresa (perfil embedado
+  // com embed_company_id). Sem provisionamento, o workspace usa tenant
+  // próprio e funciona sozinho. Com provisionamento, um tenant antigo
+  // flow/<workspace> gravado antes do vínculo NÃO pode prevalecer: ele é
+  // migrado para o tenant compartilhado booking/<company_id>, senão as
+  // instâncias de um lado nunca aparecem no outro.
+  const companyId = await findBookingCompanyId(workspaceId);
+
+  if (ws?.wa_service_tenant_id && ws?.wa_service_api_key && !companyId) {
     const creds = { tenantId: ws.wa_service_tenant_id, apiKey: ws.wa_service_api_key, workspaceId };
     credsCache.set(workspaceId, creds);
     return creds;
   }
 
   // Lazy provisioning — tenant compartilhado com o Booking quando a conta é embedada
-  const companyId = await findBookingCompanyId(workspaceId);
   const product = companyId ? WA_SHARED_PRODUCT : WA_PRODUCT;
   const productTenantId = companyId || workspaceId;
   const displayName =
@@ -192,6 +200,12 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
       (companyId ? " (compartilhado com o Booking)" : "")
   );
   const tenantId = await ensureTenant(product, productTenantId, displayName);
+
+  if (ws?.wa_service_tenant_id === tenantId && ws?.wa_service_api_key) {
+    const creds = { tenantId, apiKey: ws.wa_service_api_key, workspaceId };
+    credsCache.set(workspaceId, creds);
+    return creds;
+  }
 
 
   const keyResp = await waFetch<any>("/v1/admin/api-keys", {
@@ -206,7 +220,16 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
   const plaintext: string = keyResp.plaintext || keyResp.key || keyResp.api_key;
   if (!plaintext) throw new Error("wa-service não retornou plaintext da api-key");
 
-  if (ws) {
+  // O frontend envia x-workspace-id = user_id (1 usuário = 1 workspace
+  // lógico); a linha real em workspaces pode ter outro id. Persiste nela
+  // também, senão o vínculo se perde a cada restart.
+  const { data: memberRows } = await supabase
+    .from("workspace_members").select("workspace_id").eq("user_id", workspaceId);
+  const workspaceRowIds = Array.from(new Set([
+    ...(ws ? [workspaceId] : []),
+    ...((memberRows || []).map((m: any) => m.workspace_id).filter(Boolean)),
+  ]));
+  for (const rowId of workspaceRowIds) {
     await supabase
       .from("workspaces")
       .update({
@@ -214,7 +237,7 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
         wa_service_api_key: plaintext,
         wa_service_provisioned_at: new Date().toISOString(),
       })
-      .eq("id", workspaceId);
+      .eq("id", rowId);
   }
 
   const creds = { tenantId, apiKey: plaintext, workspaceId };
@@ -230,10 +253,16 @@ export async function getWorkspaceCredentials(workspaceId: string): Promise<Work
  */
 export async function reprovisionWorkspace(workspaceId: string): Promise<WorkspaceCreds> {
   credsCache.delete(workspaceId);
+  const { data: memberRows } = await supabase
+    .from("workspace_members").select("workspace_id").eq("user_id", workspaceId);
+  const rowIds = Array.from(new Set([
+    workspaceId,
+    ...((memberRows || []).map((m: any) => m.workspace_id).filter(Boolean)),
+  ]));
   await supabase
     .from("workspaces")
     .update({ wa_service_tenant_id: null, wa_service_api_key: null })
-    .eq("id", workspaceId);
+    .in("id", rowIds);
   return getWorkspaceCredentials(workspaceId);
 }
 
