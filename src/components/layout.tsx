@@ -226,11 +226,11 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 		
 			return (
 				<div
-					className="flex flex-col h-svh relative overflow-y-hidden"
+					className="relative flex h-svh w-full max-w-full min-w-0 flex-col overflow-hidden"
 					data-embed-mode={mode}
 				>
 				{!isBotEditor && <Header />}
-					<div className="flex-1 flex relative overflow-hidden">
+					<div className="relative flex w-full max-w-full min-w-0 flex-1 overflow-hidden">
 					{showWorkspaceNavigation && !isEmbedded && (
 						<div className="hidden min-[840px]:flex h-full min-h-0 shrink-0"><WorkspaceSidebar /></div>
 					)}

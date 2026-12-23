@@ -16,7 +16,7 @@ export default function Header() {
   const slug = currentWorkspace?.slug || profile?.slug;
 
   return (
-    <div className="relative top-0 left-0 w-full bg-[#08060d] border-b border-white/5 text-white flex items-center justify-between  py-1.5 max-[648px]:py-2 px-3 sm:px-6 z-[99] gap-3">
+    <div className="relative top-0 left-0 box-border flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 overflow-hidden border-b border-white/5 bg-[#08060d] px-3 py-1.5 text-white sm:px-6 max-[648px]:py-2 z-[99]">
       <button
         type="button"
         className="cursor-pointer shrink-0 flex items-center gap-2 max-[648px]:order-1"
@@ -24,9 +24,9 @@ export default function Header() {
       >
         <img src={logoMark} alt="Zailom Flow" className="h-6 w-auto" />
       </button>
-      <h1 className="flex-1 text-center flex items-center justify-center gap-2 truncate max-[648px]:order-3 max-[648px]:basis-full max-[648px]:w-full max-[648px]:flex-none max-[648px]:justify-start max-[648px]:text-left max-[648px]:whitespace-normal max-[648px]:overflow-visible">
-        <img src={logoWordmark} alt="Zailom Flow" className="h-5 w-auto inline-block" />
-        <span className="text-base sm:text-lg font-semibold truncate max-[648px]:whitespace-normal max-[648px]:break-words max-[648px]:overflow-visible max-[648px]:text-sm">
+      <h1 className="flex min-w-0 max-w-full flex-1 items-center justify-center gap-2 overflow-hidden text-center max-[648px]:order-3 max-[648px]:w-full max-[648px]:flex-none max-[648px]:basis-full max-[648px]:justify-start max-[648px]:text-left">
+        <img src={logoWordmark} alt="Zailom Flow" className="inline-block h-5 w-auto max-w-[38vw] shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-base font-semibold sm:text-lg max-[648px]:text-sm">
           {slug ? `@${slug}` : ""}
           {profile?.display_name ? ` - ${profile.display_name}` : ""}
         </span>
