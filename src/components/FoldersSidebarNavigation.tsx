@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties  } from "react";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { ChevronDown, ChevronRight, FolderInput, Menu } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, Menu, X } from "lucide-react";
 import MoveItemDialog from "./MoveItemDialog";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -10,7 +10,7 @@ import { useAuth } from "../context/AuthContext";
 import { folderRoute, botRoute, folderIdFromPath, rememberBotBackRoute, workspaceRoot } from "../lib/workspaceRoutes";
 import { sortByIndex } from "../lib/workspaceOrder";
 
-export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle = true, compact = false, expanded = false, embedded = false }: { onToggleMenu?: () => void; showMenuToggle?: boolean; compact?: boolean; expanded?: boolean; embedded?: boolean }) {
+export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle = true, compact = false, expanded = false, embedded = false, onCloseMobile }: { onToggleMenu?: () => void; showMenuToggle?: boolean; compact?: boolean; expanded?: boolean; embedded?: boolean; onCloseMobile?: () => void }) {
 	const { items } = useWorkspace();
 	const router = useNavigate();
 	
@@ -72,10 +72,20 @@ export default function FoldersSidebarNavigation({ onToggleMenu, showMenuToggle 
 	return (
 		<div
 			ref={setNodeRef}
-			className={`${expanded ? "w-full min-w-0 max-w-none" : compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-[40vw] min-w-[136px] max-w-[172px] sm:w-44 sm:min-w-44 sm:max-w-44 md:w-48 md:min-w-48 md:max-w-48 min-[840px]:w-44 min-[840px]:min-w-44 min-[840px]:max-w-44 lg:w-52 lg:min-w-52 lg:max-w-52"} flex shrink-0 bg-gray-800 ${expanded ? "h-auto" : "h-full min-h-0"} overflow-hidden`}
+			className={`${expanded ? "w-full min-w-0 max-w-none" : compact ? "w-[104px] min-w-[104px] max-w-[104px] sm:w-28 sm:min-w-28 sm:max-w-28 lg:w-32 lg:min-w-32 lg:max-w-32" : "w-[80vw] min-w-[248px] max-w-[320px] sm:w-80 sm:min-w-80 sm:max-w-80 min-[840px]:w-56 min-[840px]:min-w-56 min-[840px]:max-w-56 lg:w-64 lg:min-w-64 lg:max-w-64"} flex shrink-0 bg-gray-800 ${expanded ? "h-auto" : "h-full min-h-0"} overflow-hidden`}
 			style={{ userSelect: "none" }}
 		>
-			<div className={`w-full min-w-0 min-h-0 flex-1 flex flex-col ${expanded || embedded ? "pt-2" : "pt-14 min-[840px]:pt-2"} px-1 sm:px-2 pb-6 gap-2 overflow-x-hidden overflow-y-auto overscroll-contain`}>
+			<div className={`w-full min-w-0 min-h-0 flex-1 flex flex-col ${expanded || embedded ? "pt-2" : "pt-14 min-[840px]:pt-2"} px-2 pb-6 gap-2 overflow-x-hidden overflow-y-auto overscroll-contain`}>
+				{/* Cabecalho do painel no celular (tipo sidebar do VS Code):
+				    titulo + fechar; no desktop a coluna e fixa e nao precisa. */}
+				<div className="sticky top-0 z-10 flex shrink-0 items-center justify-between bg-gray-800 pb-1 min-[840px]:hidden">
+					<span className="text-xs font-semibold uppercase tracking-wide text-gray-300">Pastas e bots</span>
+					{onCloseMobile && (
+						<button type="button" aria-label="Fechar pastas e bots" title="Fechar" onClick={onCloseMobile} className="flex h-9 w-9 items-center justify-center rounded-md text-gray-200 hover:bg-gray-700">
+							<X className="h-5 w-5" />
+						</button>
+					)}
+				</div>
 				{showMenuToggle && (
 				<button type="button" onClick={onToggleMenu} title="Abrir menu Workspace" aria-label="Abrir menu Workspace" className="sticky top-0 z-10 flex min-[840px]:hidden h-8 w-full shrink-0 items-center justify-center rounded-md border border-white/10 bg-gray-900 text-gray-200 hover:bg-gray-700">
 					<Menu className="h-4 w-4" />
@@ -173,7 +183,7 @@ function SidebarItem({
 		<div
 			ref={setDropRef}
 			style={{
-				paddingLeft: `${Math.min(level, 4) * 7}px`,
+				paddingLeft: `${Math.min(level, 6) * 12}px`,
 				display: "flex",
 				flexDirection: "column",
 				gap: "3px",
@@ -204,7 +214,7 @@ function SidebarItem({
 				<span>{folder.emoji || ""}</span>
 
 				<span
-					className={`min-w-0 flex-1 break-words text-left text-[13px] leading-tight line-clamp-2 ${titleColor}`}
+					className={`min-w-0 flex-1 break-words text-left text-sm leading-snug line-clamp-2 ${titleColor}`}
 					title={folder.title}
 				>
 					{folder.title}

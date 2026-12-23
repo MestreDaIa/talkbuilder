@@ -20,7 +20,7 @@ import WorkspaceSidebar from "./WorkspaceSidebar";
 import AddOptionToolbar from "./AddOptionToolbar";
 import Breadcrumb from "./Breadcrumb";
 import Header from "./Header";
-import { Menu, X } from "lucide-react";
+import { Menu, PanelLeft, X } from "lucide-react";
 import { Toaster } from "./ui/toaster";
 import { folderIdFromPath } from "../lib/workspaceRoutes";
 import { nextIndexFor } from "../lib/workspaceOrder";
@@ -102,6 +102,10 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 			const [openModalADD, setOpenModalADD] = useState(false);
 			const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 			const [embedMenuOpen, setEmbedMenuOpen] = useState(false);
+			// Sidebar pastas/bots no celular: painel largo em cascata sobre a
+			// area principal (tipo VS Code em tela menor), abre/fecha pelo
+			// botao na barra superior sem espremer os cards.
+			const [foldersMobileOpen, setFoldersMobileOpen] = useState(true);
 			const embedMenuOpenRef = useRef(false);
 			const embedParentOriginRef = useRef<string | null>(null);
 
@@ -276,6 +280,17 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 					<div className="flex min-w-0 flex-1 flex-col overflow-hidden">
 						{showFoldersSidebar && (
 							<div className="flex min-h-[53px] shrink-0 items-center gap-2 overflow-hidden border-b border-white/10 px-2 py-1 sm:px-3">
+								<button
+									type="button"
+									aria-label={foldersMobileOpen ? "Fechar pastas e bots" : "Abrir pastas e bots"}
+									aria-expanded={foldersMobileOpen}
+									title="Pastas e bots"
+									onClick={() => setFoldersMobileOpen((open) => !open)}
+									className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 bg-gray-800 px-2.5 text-sm font-semibold text-white min-[840px]:hidden"
+								>
+									<PanelLeft className="h-5 w-5" />
+									<span className="hidden min-[420px]:inline">Pastas</span>
+								</button>
 								{showBreadcrumb ? (
 									<div className="min-w-0 flex-1 overflow-hidden animate-in fade-in slide-in-from-top-1 duration-200"><Breadcrumb /></div>
 								) : (
@@ -294,10 +309,16 @@ function WorkspaceLayoutContent({ children }: { children: React.ReactNode }) {
 								)}
 							</div>
 						)}
-						<div className="flex min-h-0 flex-1 overflow-hidden">
+						<div className="relative flex min-h-0 flex-1 overflow-hidden">
 							{showFoldersSidebar && (
 								<>
-									<FoldersSidebarNavigation showMenuToggle={false} embedded={isEmbedded} onToggleMenu={() => setMobileMenuOpen((open) => !open)} />
+									{/* Celular: overlay largo em cascata; desktop: coluna fixa. */}
+									<div className={`${foldersMobileOpen ? "absolute inset-y-0 left-0 z-40 shadow-2xl" : "hidden"} h-full min-[840px]:static min-[840px]:z-auto min-[840px]:block min-[840px]:shadow-none`}>
+										<FoldersSidebarNavigation showMenuToggle={false} embedded={isEmbedded} onToggleMenu={() => setMobileMenuOpen((open) => !open)} onCloseMobile={() => setFoldersMobileOpen(false)} />
+									</div>
+									{foldersMobileOpen && (
+										<button type="button" aria-label="Fechar pastas e bots" className="absolute inset-0 z-30 bg-black/40 min-[840px]:hidden" onClick={() => setFoldersMobileOpen(false)} />
+									)}
 									{showAddControls && <aside className="hidden w-32 min-w-32 shrink-0 overflow-y-auto px-2 py-16 min-[840px]:block">
 										<AddOptionToolbar
 											onAddFolder={() => { setAddOption("folder"); setOpenModalADD(true); }}
