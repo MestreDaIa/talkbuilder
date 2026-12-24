@@ -5,7 +5,7 @@ import dotenv from "dotenv";
 import { supabase } from "./supabase.js";
 import { handleWhatsAppWebhook, handleEvolutionBotRequest } from "./whatsapp.js";
 import { processRuntime } from "./runtime.js";
-import { getWorkspaceCredentials, reprovisionWorkspace, diagnoseWorkspace, waApi } from "./waService.js";
+import { getWorkspaceCredentials, reprovisionWorkspace, diagnoseWorkspace, waApi, normalizePairingNumber } from "./waService.js";
 import { resolveChannelRoute, invalidateChannelRoute } from "./channelRoute.js";
 
 import { createClient } from "@supabase/supabase-js";
@@ -425,7 +425,13 @@ function waRoute(handler: (req: Request, res: Response, api: ReturnType<typeof w
       await handler(req, res, api);
     } catch (err: any) {
       console.error("[/api/wa] erro:", err?.message || err);
-      res.status(err?.status || 500).json({ error: err?.message || "wa_service_error", details: err?.body });
+      // Preserve the specific code (invalid_number, instance_not_found,
+      // pairing_*, upstream codes) so the UI can explain the real failure.
+      res.status(err?.status || 500).json({
+        error: err?.message || "wa_service_error",
+        code: err?.code || null,
+        details: err?.details ?? err?.body,
+      });
     }
   };
 }
@@ -460,13 +466,41 @@ app.get("/api/wa/instances", waRoute(async (_req, res, api) => {
 
 app.post("/api/wa/instances", waRoute(async (req, res, api) => {
   const name = String(req.body?.name || "").trim();
-  if (!name) { res.status(400).json({ error: "missing_name" }); return; }
-  res.json(await api.createInstance(name));
+  if (!name) {
+    res.status(400).json({ error: "Dê um nome para a instância.", code: "missing_name" });
+    return;
+  }
+  // Optional pairing number: with it, the Hub already returns pairing_code
+  // (or pairing_code_error) at creation. Invalid numbers fail here with a
+  // specific 400 instead of a generic upstream error.
+  let number: string | undefined;
+  try {
+    number = normalizePairingNumber(req.body?.number);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Número inválido.", code: err?.code || "invalid_number" });
+    return;
+  }
+  res.json(await api.createInstance(name, number));
 }));
 app.get("/api/wa/instances/:name", waRoute(async (req, res, api) => { res.json(await api.getInstance(req.params.name)); }));
 app.delete("/api/wa/instances/:name", waRoute(async (req, res, api) => { res.json(await api.deleteInstance(req.params.name)); }));
 app.post("/api/wa/instances/:name/logout", waRoute(async (req, res, api) => { res.json(await api.logoutInstance(req.params.name)); }));
-app.get("/api/wa/instances/:name/qr", waRoute(async (req, res, api) => { res.json(await api.getQrCode(req.params.name)); }));
+// Connect (QR Code or pairing code). POST is the current contract — body
+// { number? }: without number returns the QR code, with number also returns
+// pairing_code/pairing_code_error. GET /qr?number= stays for older clients.
+const connectInstanceRoute = waRoute(async (req, res, api) => {
+  let number: string | undefined;
+  try {
+    number = normalizePairingNumber(req.body?.number ?? (req.query?.number as string | undefined));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Número inválido.", code: err?.code || "invalid_number" });
+    return;
+  }
+  res.json(await api.connectInstance(req.params.name, number));
+});
+app.post("/api/wa/instances/:name/connect", connectInstanceRoute);
+app.post("/api/wa/instances/:name/qr", connectInstanceRoute);
+app.get("/api/wa/instances/:name/qr", connectInstanceRoute);
 app.get("/api/wa/instances/:name/status", waRoute(async (req, res, api) => {
   const status = await api.getStatus(req.params.name);
   res.json(status);

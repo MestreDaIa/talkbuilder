@@ -73,9 +73,18 @@ async function waFetch<T = any>(
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
   if (!res.ok) {
-    const msg = data?.error || data?.message || `wa-service ${res.status}`;
+    // Hub envelope: { error: { code, message, details } } (or a plain string
+    // from older routes). Preserve code/details for specific UI messages.
+    const envelope = data?.error && typeof data.error === "object" ? data.error : null;
+    const msg =
+      envelope?.message ||
+      (typeof data?.error === "string" ? data.error : null) ||
+      data?.message ||
+      `wa-service ${res.status}`;
     const err: any = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
     err.status = res.status;
+    err.code = envelope?.code || data?.code || null;
+    err.details = envelope?.details ?? data?.details;
     err.body = data;
     throw err;
   }
@@ -459,6 +468,86 @@ function deleteCandidatesFrom(item: any, fallback: string): string[] {
 // High-level API (por workspace)
 // ----------------------------------------------------------------------------
 
+
+// ----------------------------------------------------------------------------
+// Pairing code ("conectar com número de telefone")
+// ----------------------------------------------------------------------------
+
+export interface PairingCodeError {
+  code: string;
+  message: string;
+  upstream?: unknown;
+}
+
+/**
+ * Normalizes the optional pairing number: accepts formatting
+ * (+55 (11) 99999-9999), forwards digits only (country code + number) to the
+ * Hub, and rejects anything outside 10-15 digits with a specific error
+ * before any upstream call.
+ */
+export function normalizePairingNumber(value?: string | null): string | undefined {
+  if (value == null || String(value).trim() === "") return undefined;
+  const digits = String(value).replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) {
+    const err: any = new Error(
+      "Número inválido: informe o WhatsApp com DDI + DDD + número (ex.: +55 11 99999-9999)."
+    );
+    err.status = 400;
+    err.code = "invalid_number";
+    throw err;
+  }
+  return digits;
+}
+
+/**
+ * Normalizes a Hub create/connect response to one contract for the Flow UI:
+ * qr_code/qrCode/base64 + pairing_code/pairingCode + pairing_code_error/
+ * pairingCodeError. A pairing code is exactly 8 alphanumeric characters;
+ * a bare `code` field is the raw QR payload and is never surfaced as one.
+ * When a number was requested but no usable code came back, synthesizes the
+ * specific error even if an older Hub omitted it.
+ */
+export function normalizeConnectResult(response: any, requestedNumber?: string) {
+  const data = response && typeof response === "object" ? response : {};
+  const qr =
+    [data.qr_code, data.qrCode, data.base64, data.qrcode?.base64, data.qrcode?.qr_code,
+     data.data?.qr_code, data.data?.qrCode, data.data?.base64, data.data?.qrcode?.base64]
+      .find((v: any) => typeof v === "string" && v.trim().length > 0) || null;
+  const rawPairing =
+    data.pairing_code ?? data.pairingCode ?? data.qrcode?.pairingCode ??
+    data.data?.pairing_code ?? data.data?.pairingCode ?? data.data?.qrcode?.pairingCode ?? null;
+  const normalizedPairing =
+    typeof rawPairing === "string" ? rawPairing.replace(/[\s-]/g, "").toUpperCase() : "";
+  let pairingCode: string | null = /^[A-Z0-9]{8}$/.test(normalizedPairing) ? normalizedPairing : null;
+  let pairingError: PairingCodeError | null =
+    data.pairing_code_error ?? data.pairingCodeError ?? data.qrcode?.pairingCodeError ??
+    data.data?.pairing_code_error ?? data.data?.pairingCodeError ?? null;
+  if (rawPairing && !pairingCode && !pairingError) {
+    pairingError = {
+      code: "pairing_code_invalid_format",
+      message: "Evolution returned a pairing code with an invalid format; use the QR code or retry connect with the number",
+    };
+  }
+  if (requestedNumber && !pairingCode && !pairingError) {
+    pairingError = {
+      code: "pairing_code_not_returned",
+      message: "Evolution did not return a pairing code for this number; retry connect with the number or use the QR code",
+    };
+  }
+  if (pairingCode) pairingError = null;
+  return {
+    ...data,
+    qr_code: qr,
+    qrCode: qr,
+    base64: qr,
+    qrcode: { ...(data.qrcode || {}), base64: qr, pairingCode },
+    pairing_code: pairingCode,
+    pairingCode,
+    pairing_code_error: pairingError,
+    pairingCodeError: pairingError,
+  };
+}
+
 export function waApi(apiKey: string) {
   const call = <T = any>(path: string, init: { method?: string; body?: any; query?: Record<string, any> } = {}) =>
     waFetch<T>(path, { ...init, apiKey });
@@ -494,12 +583,62 @@ export function waApi(apiKey: string) {
     }
   };
 
+  // Connect: without a number returns the QR code; with `number` the Hub
+  // also generates a pairing code for that WhatsApp number.
+  const connectInstance = async (name: string, number?: string | null) => {
+    const pairingNumber = normalizePairingNumber(number);
+    // wa-service identifica instâncias pelo UUID interno, não pelo nome visível.
+    const list: any = await call<any>("/v1/instances/all-instances");
+    const instances: any[] = instanceListFrom(list);
+    const target = instances.find((item) => {
+      const names = [
+        item?.name,
+        item?.instance_name,
+        item?.instanceName,
+        item?.evolution_instance_name,
+        item?.instance?.name,
+        item?.instance?.instance_name,
+        item?.instance?.evolution_instance_name,
+      ].filter(Boolean).map((value) => String(value).trim().toLowerCase());
+      return names.includes(String(name).trim().toLowerCase());
+    });
+    const id = readInstanceId(target);
+    if (!id) {
+      const err: any = new Error(`wa-service: não encontrei o UUID da instância "${name}" no tenant atual`);
+      err.status = 404;
+      err.code = "instance_not_found";
+      throw err;
+    }
+    const response: any = await call<any>(`/v1/instances/${encodeURIComponent(id)}/connect`, {
+      method: "POST",
+      body: pairingNumber ? { number: pairingNumber } : {},
+    });
+    const normalized = normalizeConnectResult(response, pairingNumber);
+    if (!normalized.qr_code && !normalized.pairing_code) {
+      console.warn("[wa-service] connect sem QR nem código de pareamento para Flow", {
+        instanceId: id,
+        pairingRequested: Boolean(pairingNumber),
+        pairingErrorCode: normalized.pairing_code_error?.code || null,
+        responseKeys: response && typeof response === "object" ? Object.keys(response) : [],
+      });
+    }
+    return normalized;
+  };
+
   return {
     // Instâncias
     listInstances: () => call<any[]>("/v1/instances/all-instances"),
     getInstance: async (name: string) => { const id = await resolveInstanceUuid(name); return call<any>(`/v1/instances/${encodeURIComponent(id)}`); },
-    createInstance: (name: string) =>
-      call<any>("/v1/instances/create", { method: "POST", body: { name } }),
+    // With `number`, the Hub requests a pairing code at creation time and
+    // returns pairing_code (or pairing_code_error) alongside the QR code.
+    createInstance: async (name: string, number?: string | null) => {
+      const pairingNumber = normalizePairingNumber(number);
+      const response: any = await call<any>("/v1/instances/create", {
+        method: "POST",
+        body: { name, ...(pairingNumber ? { number: pairingNumber } : {}) },
+      });
+      return normalizeConnectResult(response, pairingNumber);
+    },
     deleteInstance: async (name: string) => {
       const candidates = await resolveInstanceDeleteCandidates(name);
       const failures: Array<{ target: string; status?: number; message: string; body?: any }> = [];
@@ -523,67 +662,8 @@ export function waApi(apiKey: string) {
       const id = await resolveInstanceUuid(name);
       return call<any>(`/v1/instances/${encodeURIComponent(id)}/logout`, { method: "POST" });
     },
-    getQrCode: async (name: string) => {
-      // wa-service identifica instâncias pelo UUID interno, não pelo nome visível.
-      const list: any = await call<any>("/v1/instances/all-instances");
-      const instances: any[] = instanceListFrom(list);
-      const target = instances.find((item) => {
-        const names = [
-          item?.name,
-          item?.instance_name,
-          item?.instanceName,
-          item?.evolution_instance_name,
-          item?.instance?.name,
-          item?.instance?.instance_name,
-          item?.instance?.evolution_instance_name,
-        ].filter(Boolean).map((value) => String(value).trim().toLowerCase());
-        return names.includes(String(name).trim().toLowerCase());
-      });
-      const id = readInstanceId(target);
-      if (!id) {
-        throw new Error(`wa-service: não encontrei o UUID da instância "${name}" no tenant atual`);
-      }
-      const response: any = await call<any>(`/v1/instances/${encodeURIComponent(id)}/connect`, { method: "POST", body: {} });
-
-      // Normalize the wa-service response for the Flow UI. The Hub may expose
-      // the Evolution QR as qr_code, base64, qrcode.base64, or inside data.
-      const qr = [
-        response?.qr_code,
-        response?.qrCode,
-        response?.base64,
-        response?.qrcode?.base64,
-        response?.qrcode?.qr_code,
-        response?.data?.qr_code,
-        response?.data?.qrCode,
-        response?.data?.base64,
-        response?.data?.qrcode?.base64,
-      ].find((value) => typeof value === "string" && value.trim().length > 0) || null;
-      const pairingCode =
-        response?.pairing_code ??
-        response?.pairingCode ??
-        response?.qrcode?.pairingCode ??
-        response?.data?.pairing_code ??
-        response?.data?.pairingCode ??
-        null;
-
-      if (!qr) {
-        console.warn("[wa-service] connect sem imagem QR para Flow", {
-          instanceId: id,
-          responseKeys: response && typeof response === "object" ? Object.keys(response) : [],
-          nestedKeys: response?.data && typeof response.data === "object" ? Object.keys(response.data) : [],
-        });
-      }
-
-      // Preserve upstream fields and expose the aliases consumed by UI variants.
-      return {
-        ...(response && typeof response === "object" ? response : {}),
-        qr_code: qr,
-        qrCode: qr,
-        base64: qr,
-        pairing_code: pairingCode,
-        pairingCode,
-      };
-    },
+    getQrCode: connectInstance,
+    connectInstance,
     getStatus: async (name: string) => {
       const id = await resolveInstanceUuid(name);
       return call<any>(`/v1/instances/connectionState/${encodeURIComponent(id)}`);

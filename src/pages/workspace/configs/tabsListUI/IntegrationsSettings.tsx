@@ -3,7 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { Button } from '../../../../components/ui/button'
 import { Input } from '../../../../components/ui/input'
 import { Label } from '../../../../components/ui/label'
-import { CalendarCheck2, Database, Ellipsis, CheckCircle2, XCircle, RefreshCw, Trash2, Loader2, QrCode, Settings } from 'lucide-react'
+import { CalendarCheck2, Database, Ellipsis, CheckCircle2, XCircle, RefreshCw, Trash2, Loader2, QrCode, Settings, Smartphone, Copy, Check } from 'lucide-react'
 import { useEmbed } from '../../../../context/EmbedContext'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -14,7 +14,13 @@ import {
 } from '../../../../lib/supabaseClient'
 import { useToast } from '../../../../hooks/use-toast'
 import { useAuth } from '../../../../context/AuthContext'
-import { evoApi } from '../../../../services/evolutionApi'
+import {
+  evoApi,
+  formatPairingCode,
+  normalizeWhatsAppNumber,
+  pairingErrorMessage,
+  type WhatsAppConnectMethod,
+} from '../../../../services/evolutionApi'
 import {
   Dialog,
   DialogContent,
@@ -144,6 +150,39 @@ function remoteInstanceName(remote: any): string | null {
   return value ? String(value) : null;
 }
 
+function extractQrCode(result: any): string | null {
+  const qr =
+    result?.qr_code || result?.qrCode || result?.base64 ||
+    result?.qrcode?.base64 || result?.qrcode?.qr_code ||
+    result?.data?.qr_code || result?.data?.base64 || result?.data?.qrcode?.base64;
+  return typeof qr === "string" && qr.trim() ? qr : null;
+}
+
+function extractPairingCode(result: any): string | null {
+  return formatPairingCode(
+    result?.pairing_code ?? result?.pairingCode ?? result?.qrcode?.pairingCode ??
+    result?.data?.pairing_code ?? result?.data?.pairingCode ?? null
+  );
+}
+
+function extractPairingError(result: any): any | null {
+  return (
+    result?.pairing_code_error ?? result?.pairingCodeError ??
+    result?.qrcode?.pairingCodeError ?? result?.data?.pairing_code_error ??
+    result?.data?.pairingCodeError ?? null
+  );
+}
+
+/** Erro específico para falhas de conexão que não são do código em si. */
+function connectErrorMessage(err: any, method: WhatsAppConnectMethod): string {
+  if (method === "pairing") return pairingErrorMessage(err);
+  if (err?.code === "instance_not_found") {
+    return "Instância não encontrada no serviço WhatsApp. Atualize a lista e tente de novo.";
+  }
+  if (err?.code === "instance_already_connected") return "Esta instância já está conectada.";
+  return err?.message || "A API não conseguiu gerar o QR Code. Tente de novo.";
+}
+
 export default function IntegrationsSettings() {
   const { flags, mode: embedMode, host: embedHost } = useEmbed();
   const { toast } = useToast();
@@ -163,9 +202,21 @@ export default function IntegrationsSettings() {
   const [refreshMinutes, setRefreshMinutes] = useState(2);
 
   const [qrCodeData, setQrCodeData] = useState<string | null>(null);
+  const [pairingCodeData, setPairingCodeData] = useState<string | null>(null);
   const [instanceName, setInstanceName] = useState("");
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [pollInterval, setPollInterval] = useState<NodeJS.Timeout | null>(null);
+  // Método de conexão escolhido: QR Code (outro aparelho escaneia) ou
+  // número com código (pareamento no próprio celular, ideal no mobile).
+  const [connectMethod, setConnectMethod] = useState<WhatsAppConnectMethod>("qr");
+  const [whatsappNumber, setWhatsappNumber] = useState("");
+  const [numberError, setNumberError] = useState<string | null>(null);
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [connectTarget, setConnectTarget] = useState<string | null>(null);
+  const [connectPhase, setConnectPhase] = useState<"choose" | "waiting">("choose");
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [pollingWarning, setPollingWarning] = useState<string | null>(null);
+  const [copiedPairing, setCopiedPairing] = useState(false);
+  const pollRef = useRef<number | null>(null);
   const [selectedInstanceForConfig, setSelectedInstanceForConfig] = useState<string | null>(null);
   const autoSyncAttemptedRef = useRef<string | null>(null);
   // O vínculo Booking vive em booking_workspace_links (service-role only) e
@@ -202,9 +253,9 @@ export default function IntegrationsSettings() {
 
   useEffect(() => {
     return () => {
-      if (pollInterval) clearInterval(pollInterval);
+      if (pollRef.current) window.clearInterval(pollRef.current);
     };
-  }, [pollInterval]);
+  }, []);
 
   useEffect(() => {
     if (!currentWorkspace?.id) return;
@@ -455,99 +506,277 @@ export default function IntegrationsSettings() {
   };
 
 
+  const stopPolling = () => {
+    if (pollRef.current) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  const closeConnectModal = () => {
+    stopPolling();
+    setShowConnectModal(false);
+    setConnectPhase("choose");
+    setConnectError(null);
+    setPollingWarning(null);
+    setQrCodeData(null);
+    setPairingCodeData(null);
+    setCopiedPairing(false);
+  };
+
+  /** Valida o número antes de criar/conectar: instância órfã por número inválido, não. */
+  const validatedNumber = (method: WhatsAppConnectMethod): string | undefined | null => {
+    if (method !== "pairing") return undefined;
+    try {
+      const digits = normalizeWhatsAppNumber(whatsappNumber);
+      if (!digits) throw Object.assign(new Error("Informe o número do WhatsApp."), { code: "invalid_number" });
+      setNumberError(null);
+      return digits;
+    } catch (err: any) {
+      setNumberError(pairingErrorMessage(err));
+      return null;
+    }
+  };
+
+  const startPolling = (name: string, method: WhatsAppConnectMethod = connectMethod) => {
+    stopPolling();
+    setPollingWarning(null);
+    const deadline = Date.now() + 3 * 60 * 1000;
+    let failures = 0;
+    const check = async () => {
+      if (Date.now() > deadline) {
+        stopPolling();
+        setConnectError(
+          "O código/QR Code expirou ou a conexão não foi confirmada em 3 minutos. Gere um novo e tente de novo."
+        );
+        return;
+      }
+      try {
+        const status = await evoApi.getInstanceStatusStrict(name);
+        failures = 0;
+        if (isInstanceOnline(status) || status?.instance?.state === "open") {
+          stopPolling();
+          toast({ title: "WhatsApp conectado!", variant: "default" });
+          closeConnectModal();
+          loadWhatsappConnections();
+        }
+      } catch (err: any) {
+        if (err?.code === "instance_not_found") {
+          stopPolling();
+          setConnectError(connectErrorMessage(err, method));
+          return;
+        }
+        failures += 1;
+        if (failures >= 5) {
+          setPollingWarning(
+            "Não estou conseguindo confirmar a conexão agora. Se você já digitou o código/escaneou o QR, feche e atualize a lista."
+          );
+        }
+      }
+    };
+    pollRef.current = window.setInterval(check, 3000);
+  };
+
+  /**
+   * Mostra o resultado de create/connect no modal. Retorna false quando não
+   * veio nem QR nem código nem erro específico (aí quem chama tenta connect).
+   */
+  const showConnectResult = (name: string, method: WhatsAppConnectMethod, result: any): boolean => {
+    const qr = extractQrCode(result);
+    const pairing = extractPairingCode(result);
+    const pairingError = extractPairingError(result);
+    setConnectTarget(name);
+    setConnectMethod(method);
+    setCopiedPairing(false);
+    setPollingWarning(null);
+
+    if (method === "pairing" && pairing) {
+      setPairingCodeData(pairing);
+      setQrCodeData(qr);
+      setConnectError(null);
+      setConnectPhase("waiting");
+      setShowConnectModal(true);
+      startPolling(name, method);
+      return true;
+    }
+    if (method === "pairing" && pairingError) {
+      // Erro específico do código; o QR (se veio) fica como alternativa.
+      setPairingCodeData(null);
+      setQrCodeData(qr);
+      setConnectError(pairingErrorMessage(pairingError));
+      setConnectPhase("waiting");
+      setShowConnectModal(true);
+      stopPolling();
+      return true;
+    }
+    if (qr) {
+      setQrCodeData(qr);
+      setPairingCodeData(pairing);
+      setConnectError(null);
+      setConnectPhase("waiting");
+      setShowConnectModal(true);
+      startPolling(name, method);
+      return true;
+    }
+    if (pairing) {
+      setPairingCodeData(pairing);
+      setQrCodeData(null);
+      setConnectError(null);
+      setConnectPhase("waiting");
+      setShowConnectModal(true);
+      startPolling(name, method);
+      return true;
+    }
+    return false;
+  };
+
+  /** Connect de instância existente (ou recém-criada sem QR/código). */
+  const requestConnect = async (
+    name: string,
+    method: WhatsAppConnectMethod = connectMethod,
+    numberDigits?: string
+  ) => {
+    const digits = method === "pairing" ? numberDigits ?? validatedNumber(method) : undefined;
+    if (method === "pairing" && !digits) {
+      if (connectPhase === "waiting") setConnectError(pairingErrorMessage({ code: "invalid_number" }));
+      return;
+    }
+    stopPolling();
+    setConnectTarget(name);
+    setConnectMethod(method);
+    setConnectError(null);
+    setPollingWarning(null);
+    setQrCodeData(null);
+    setPairingCodeData(null);
+    setCopiedPairing(false);
+    setConnectPhase("waiting");
+    setShowConnectModal(true);
+    setConnecting(true);
+    try {
+      const result = await evoApi.getQrCodeStrict(name, digits || undefined);
+      if (result?.code === "instance_already_connected") {
+        toast({ title: "Instância já está conectada" });
+        closeConnectModal();
+        loadWhatsappConnections();
+        return;
+      }
+      if (!showConnectResult(name, method, result)) {
+        setConnectError(
+          method === "pairing"
+            ? pairingErrorMessage({ code: "pairing_code_not_returned" })
+            : "O serviço WhatsApp respondeu sem QR Code. Verifique o estado da instância e tente de novo."
+        );
+      }
+    } catch (err: any) {
+      if (err?.code === "instance_already_connected") {
+        toast({ title: "Instância já está conectada" });
+        closeConnectModal();
+        loadWhatsappConnections();
+        return;
+      }
+      // Mantém o modal aberto com o erro específico e as saídas (novo código / QR).
+      setConnectError(connectErrorMessage(err, method));
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  /** Botão Conectar da lista: abre a escolha QR Code ou número com código. */
+  const handleConnectWhatsapp = (name: string) => {
+    stopPolling();
+    setConnectTarget(name);
+    setConnectPhase("choose");
+    setConnectError(null);
+    setPollingWarning(null);
+    setQrCodeData(null);
+    setPairingCodeData(null);
+    setShowConnectModal(true);
+  };
+
+  const switchConnectMethod = (method: WhatsAppConnectMethod) => {
+    setConnectMethod(method);
+    setNumberError(null);
+    if (showConnectModal && connectPhase === "waiting") {
+      stopPolling();
+      setConnectPhase("choose");
+      setConnectError(null);
+      setPollingWarning(null);
+      setQrCodeData(null);
+      setPairingCodeData(null);
+    }
+  };
+
+  const copyPairingCode = async () => {
+    if (!pairingCodeData) return;
+    try {
+      await navigator.clipboard.writeText(pairingCodeData);
+      setCopiedPairing(true);
+    } catch {
+      toast({ title: "Não consegui copiar", description: `Digite o código ${pairingCodeData} no WhatsApp.` });
+    }
+  };
+
   const createWhatsappInstance = async () => {
-    if (!instanceName.trim()) {
+    const name = instanceName.trim();
+    if (!name) {
       toast({ title: "Dê um nome para a instância", variant: "destructive" });
       return;
     }
+    const method = connectMethod;
+    const digits = validatedNumber(method);
+    if (method === "pairing" && !digits) return;
 
     setCreating(true);
     try {
-      const result = await evoApi.createInstance(instanceName);
-      
-      // Tenta inserir no banco usando 'instance_name' para a coluna 'name' se necessário
+      const result = await evoApi.createInstance(name, digits || undefined);
+
+      // Nunca persistir QR/código de pareamento (curta duração) nas settings.
+      const rawSettings = result?.instance || result || {};
+      const {
+        pairing_code: _pc, pairingCode: _pC, pairing_code_error: _pce, pairingCodeError: _pCe,
+        qr_code: _qr, qrCode: _qC, base64: _b64, qrcode: _qrcode, raw: _raw,
+        ...safeSettings
+      } = rawSettings;
       const { error } = await supabase.from("whatsapp_connections").insert({
         workspace_id: currentWorkspace?.id,
-        instance_name: instanceName,
-        name: instanceName, // Adicionado para evitar erro de NOT NULL na coluna 'name'
+        instance_name: name,
+        name, // Adicionado para evitar erro de NOT NULL na coluna 'name'
         status: "disconnected",
-        settings: result.instance || result,
+        settings: safeSettings,
       });
 
       if (error) {
-        // Se der erro de coluna, avisamos mas podemos prosseguir se a instância foi criada
         console.error("Erro ao salvar no Supabase:", error);
         if (error.message.includes("settings")) {
-           toast({ 
-             title: "Atenção: Tabela incompleta", 
+           toast({
+             title: "Atenção: Tabela incompleta",
              description: "A instância foi criada, mas a coluna 'settings' não existe no seu Supabase. Rode o SQL fornecido.",
-             variant: "destructive" 
+             variant: "destructive"
            });
-        } else {
+        } else if (!/duplicate|already exists|unique/i.test(error.message)) {
            throw error;
         }
       }
 
-      toast({ title: "Instância criada com sucesso!" });
+      toast({ title: result?.alreadyExists ? "Instância já existia" : "Instância criada com sucesso!" });
       setInstanceName("");
       loadWhatsappConnections();
-      
-      if (result.qrcode?.base64) {
-        setQrCodeData(result.qrcode.base64);
-        setShowQrModal(true);
-        startPolling(instanceName);
-      } else {
-        // Se não veio QR code direto, tenta buscar
-        handleConnectWhatsapp(instanceName);
+
+      if (result?.alreadyExists) {
+        await requestConnect(name, method, digits || undefined);
+      } else if (!showConnectResult(name, method, result)) {
+        // Create não trouxe QR nem código: busca pelo connect com o mesmo método.
+        await requestConnect(name, method, digits || undefined);
       }
     } catch (err: any) {
-      toast({ title: "Erro ao criar instância", description: err.message, variant: "destructive" });
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  const startPolling = (name: string) => {
-    if (pollInterval) clearInterval(pollInterval);
-    const interval = setInterval(async () => {
-      try {
-        const status = await evoApi.getInstanceStatus(name);
-        if (status?.instance?.state === "open") {
-          toast({ title: "WhatsApp conectado!", variant: "default" });
-          setShowQrModal(false);
-          setQrCodeData(null);
-          loadWhatsappConnections();
-          clearInterval(interval);
-        }
-      } catch (err) {
-        console.error("Erro no polling:", err);
-      }
-    }, 5000);
-    setPollInterval(interval);
-  };
-
-  const handleConnectWhatsapp = async (name: string) => {
-    try {
-      setQrCodeData(null);
-      setShowQrModal(true);
-      const result = await evoApi.getQrCodeStrict(name);
-      if (result?.base64 || result?.qrcode?.base64) {
-        setQrCodeData(result.base64 || result.qrcode.base64);
-        startPolling(name);
-      } else if (result?.code === "instance_already_connected") {
-          toast({ title: "Instância já está conectada" });
-          setShowQrModal(false);
-          loadWhatsappConnections();
-      } else {
-        throw new Error("O serviço WhatsApp respondeu sem QR Code. Verifique o estado da instância no backend.");
-      }
-    } catch (err: any) {
+      if (err?.code === "invalid_number") setNumberError(pairingErrorMessage(err));
       toast({
-        title: "Erro ao buscar QR Code",
-        description: err?.message || "A API não conseguiu gerar o QR Code.",
+        title: "Erro ao criar instância",
+        description: connectErrorMessage(err, method),
         variant: "destructive",
       });
-      setShowQrModal(false);
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -751,11 +980,61 @@ export default function IntegrationsSettings() {
     }
   };
 
+
+  const methodSelector = (
+    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Método de conexão do WhatsApp">
+      <Button
+        type="button"
+        variant={connectMethod === "qr" ? "default" : "outline"}
+        aria-pressed={connectMethod === "qr"}
+        onClick={() => switchConnectMethod("qr")}
+        className={`min-h-[44px] h-auto whitespace-normal py-2 ${connectMethod === "qr" ? "bg-green-600 hover:bg-green-700" : "bg-white"}`}
+      >
+        <QrCode className="w-4 h-4 mr-2 shrink-0" />
+        QR Code
+      </Button>
+      <Button
+        type="button"
+        variant={connectMethod === "pairing" ? "default" : "outline"}
+        aria-pressed={connectMethod === "pairing"}
+        onClick={() => switchConnectMethod("pairing")}
+        className={`min-h-[44px] h-auto whitespace-normal py-2 ${connectMethod === "pairing" ? "bg-green-600 hover:bg-green-700" : "bg-white"}`}
+      >
+        <Smartphone className="w-4 h-4 mr-2 shrink-0" />
+        Número com código
+      </Button>
+    </div>
+  );
+
+  const numberField = (id: string) => (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id} className="text-sm font-medium">Número do WhatsApp</Label>
+      <Input
+        id={id}
+        type="tel"
+        inputMode="tel"
+        autoComplete="tel"
+        placeholder="+55 (11) 99999-9999"
+        value={whatsappNumber}
+        onChange={(e) => { setWhatsappNumber(e.target.value); setNumberError(null); }}
+        className="bg-white min-h-[44px]"
+        aria-invalid={Boolean(numberError)}
+      />
+      {numberError ? (
+        <p className="text-sm text-destructive">{numberError}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Com DDI + DDD. Você vai receber um código para digitar nesse celular — sem precisar escanear QR Code.
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-6 w-full">
       {/* WhatsApp Section */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
           <div className="flex items-center gap-3">
              <div className='p-2.5 h-fit w-fit rounded-xl bg-green-50'>
@@ -763,10 +1042,10 @@ export default function IntegrationsSettings() {
               </div>
               <div>
                 <CardTitle>WhatsApp</CardTitle>
-                <CardDescription>Conecte seu WhatsApp via Evolution API para enviar e receber mensagens.</CardDescription>
+                <CardDescription>Conecte seu WhatsApp pelo QR Code ou pelo número com código para enviar e receber mensagens.</CardDescription>
               </div>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span>Auto</span>
               <select
@@ -795,16 +1074,18 @@ export default function IntegrationsSettings() {
         <CardContent className="space-y-6">
           <div className="flex flex-col gap-4 p-4 border-2 border-dashed rounded-xl bg-gray-50/50">
             <Label className="text-sm font-medium">Nova Instância</Label>
-            <div className="flex gap-2">
+            {methodSelector}
+            {connectMethod === "pairing" && numberField("wa-number-create")}
+            <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 placeholder="Nome (ex: comercial-01)"
                 value={instanceName}
                 onChange={(e) => setInstanceName(e.target.value)}
-                className="bg-white"
+                className="bg-white min-h-[44px]"
               />
-              <Button onClick={createWhatsappInstance} disabled={creating} className="bg-green-600 hover:bg-green-700">
+              <Button onClick={createWhatsappInstance} disabled={creating} className="bg-green-600 hover:bg-green-700 min-h-[44px] sm:min-w-[120px]">
                 {creating ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                Criar
+                {connectMethod === "pairing" ? "Criar e gerar código" : "Criar e gerar QR"}
               </Button>
             </div>
           </div>
@@ -816,15 +1097,15 @@ export default function IntegrationsSettings() {
               <p className="text-sm text-center text-muted-foreground py-4">Nenhuma instância conectada.</p>
             ) : (
               connections.map((conn) => (
-                <div key={conn.id} className="flex items-center justify-between p-3 border rounded-lg bg-white">
+                <div key={conn.id} className="flex flex-col gap-3 p-3 border rounded-lg bg-white sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
                     <SiWhatsapp className={`w-4 h-4 ${conn.status === 'connected' ? 'text-green-600' : 'text-gray-400'}`} />
-                    <span className="font-medium text-sm">{conn.instance_name}</span>
+                    <span className="font-medium text-sm break-all">{conn.instance_name}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full uppercase font-bold ${conn.status === 'connected' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                       {conn.status === 'connected' ? 'Online' : 'Offline'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                       <Button variant="ghost" size="icon" onClick={() => setSelectedInstanceForConfig(conn.instance_name)} className="h-8 w-8 text-gray-500 hover:text-green-600" title="Configurações">
                         <Settings className="w-3.5 h-3.5" />
                       </Button>
@@ -832,7 +1113,7 @@ export default function IntegrationsSettings() {
                         <RefreshCw className="w-3.5 h-3.5" />
                       </Button>
                       {conn.status !== "connected" && (
-                        <Button variant="outline" size="sm" onClick={() => handleConnectWhatsapp(conn.instance_name)} className="h-8 text-xs">
+                        <Button variant="outline" size="sm" onClick={() => handleConnectWhatsapp(conn.instance_name)} className="min-h-[44px] text-xs sm:min-h-8">
                           Conectar
                         </Button>
                       )}
@@ -945,32 +1226,146 @@ export default function IntegrationsSettings() {
         </CardContent>
       </Card>
 
-      {/* QR Code Modal */}
-      <Dialog open={showQrModal} onOpenChange={setShowQrModal}>
-        <DialogContent className="sm:max-w-md">
+      {/* Conectar WhatsApp: escolha QR Code ou número com código */}
+      <Dialog open={showConnectModal} onOpenChange={(open) => { if (!open) closeConnectModal(); }}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Conectar WhatsApp</DialogTitle>
+            <DialogTitle>Conectar WhatsApp{connectTarget ? `: ${connectTarget}` : ""}</DialogTitle>
             <DialogDescription>
-              Escaneie o código abaixo com o seu WhatsApp.
+              {connectPhase === "choose"
+                ? "Escolha como conectar: escaneando o QR Code ou digitando um código no próprio celular."
+                : connectMethod === "pairing"
+                  ? "Digite o código abaixo no WhatsApp do número informado."
+                  : "Escaneie o código abaixo com o seu WhatsApp."}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col items-center justify-center p-8 bg-white rounded-lg border-2 border-dashed">
-            {qrCodeData ? (
-              <div className="bg-white p-2 rounded-lg shadow-sm border">
-                <img src={qrCodeData} alt="WhatsApp QR Code" className="w-64 h-64" />
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-3 py-10">
-                <Loader2 className="w-10 h-10 animate-spin text-green-600" />
-                <p className="text-sm font-medium text-gray-500">Gerando QR Code...</p>
-              </div>
-            )}
-            <div className="mt-6 text-center">
-              <p className="text-sm text-gray-600 font-medium animate-pulse">
-                Aguardando leitura...
-              </p>
+
+          {connectPhase === "choose" ? (
+            <div className="flex flex-col gap-4">
+              {methodSelector}
+              {connectMethod === "pairing" ? (
+                <>
+                  {numberField("wa-number-connect")}
+                  <p className="text-sm text-muted-foreground">
+                    Ideal quando você está no mesmo celular do WhatsApp: geramos um código
+                    (ex.: ABCD-EFGH) para digitar em Aparelhos conectados, sem escanear nada.
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Você vai escanear o QR Code com a câmera do WhatsApp em
+                  Aparelhos conectados → Conectar um aparelho.
+                </p>
+              )}
+              <Button
+                onClick={() => connectTarget && requestConnect(connectTarget, connectMethod)}
+                disabled={connecting || !connectTarget}
+                className="bg-green-600 hover:bg-green-700 min-h-[44px] w-full"
+              >
+                {connecting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+                {connectMethod === "pairing" ? "Gerar código" : "Gerar QR Code"}
+              </Button>
             </div>
-          </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {connectError && (
+                <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
+                  {connectError}
+                </div>
+              )}
+              {pollingWarning && !connectError && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800" role="alert">
+                  {pollingWarning}
+                </div>
+              )}
+
+              <div className="flex flex-col items-center justify-center gap-4 p-4 sm:p-6 bg-white rounded-lg border-2 border-dashed">
+                {connecting ? (
+                  <div className="flex flex-col items-center gap-3 py-10">
+                    <Loader2 className="w-10 h-10 animate-spin text-green-600" />
+                    <p className="text-sm font-medium text-gray-500">
+                      {connectMethod === "pairing" ? "Gerando código de pareamento..." : "Gerando QR Code..."}
+                    </p>
+                  </div>
+                ) : connectMethod === "pairing" && pairingCodeData ? (
+                  <>
+                    <p
+                      className="text-4xl sm:text-5xl font-bold tracking-[0.15em] text-center select-all break-all"
+                      aria-label={`Código de pareamento ${pairingCodeData}`}
+                    >
+                      {pairingCodeData}
+                    </p>
+                    <Button variant="outline" onClick={copyPairingCode} className="min-h-[44px]">
+                      {copiedPairing ? <Check className="w-4 h-4 mr-2 text-green-600" /> : <Copy className="w-4 h-4 mr-2" />}
+                      {copiedPairing ? "Código copiado" : "Copiar código"}
+                    </Button>
+                    <ol className="list-decimal pl-5 space-y-1.5 text-sm text-gray-700 self-start">
+                      <li>Abra o <strong>WhatsApp</strong> no celular desse número.</li>
+                      <li>Toque em <strong>Configurações</strong> (ou <strong>Ajustes</strong>) → <strong>Aparelhos conectados</strong>.</li>
+                      <li>Toque em <strong>Conectar um aparelho</strong>.</li>
+                      <li>Escolha <strong>Conectar com número de telefone</strong>.</li>
+                      <li>Digite o código <strong>{pairingCodeData}</strong>.</li>
+                    </ol>
+                    <p className="text-sm text-gray-600 font-medium animate-pulse text-center">
+                      Aguardando você digitar o código... esta tela fecha sozinha ao conectar.
+                    </p>
+                  </>
+                ) : qrCodeData ? (
+                  <>
+                    <div className="bg-white p-2 rounded-lg shadow-sm border max-w-full">
+                      <img src={qrCodeData} alt="WhatsApp QR Code" className="w-64 h-64 max-w-full" />
+                    </div>
+                    <ol className="list-decimal pl-5 space-y-1.5 text-sm text-gray-700 self-start">
+                      <li>Abra o <strong>WhatsApp</strong> no celular.</li>
+                      <li>Toque em <strong>Configurações</strong> (ou <strong>Ajustes</strong>) → <strong>Aparelhos conectados</strong>.</li>
+                      <li>Toque em <strong>Conectar um aparelho</strong> e aponte a câmera para o QR Code.</li>
+                    </ol>
+                    <p className="text-sm text-gray-600 font-medium animate-pulse text-center">
+                      Aguardando leitura... esta tela fecha sozinha ao conectar.
+                    </p>
+                  </>
+                ) : !connectError ? (
+                  <div className="flex flex-col items-center gap-3 py-10">
+                    <Loader2 className="w-10 h-10 animate-spin text-green-600" />
+                    <p className="text-sm font-medium text-gray-500">Preparando conexão...</p>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Button
+                  variant="outline"
+                  disabled={connecting || !connectTarget}
+                  onClick={() => connectTarget && requestConnect(connectTarget, connectMethod)}
+                  className="min-h-[44px] h-auto whitespace-normal py-2"
+                >
+                  {connectMethod === "pairing" ? "Gerar novo código" : "Gerar novo QR Code"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={connecting}
+                  onClick={() => switchConnectMethod(connectMethod === "pairing" ? "qr" : "pairing")}
+                  className="min-h-[44px] h-auto whitespace-normal py-2"
+                >
+                  {connectMethod === "pairing" ? "Usar QR Code" : "Usar número com código"}
+                </Button>
+              </div>
+              {connectMethod === "pairing" && connectError && qrCodeData && (
+                <Button
+                  variant="ghost"
+                  disabled={connecting}
+                  onClick={() => {
+                    setConnectMethod("qr");
+                    setConnectError(null);
+                    if (connectTarget) startPolling(connectTarget, "qr");
+                  }}
+                  className="min-h-[44px]"
+                >
+                  Ver o QR Code que já foi gerado
+                </Button>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

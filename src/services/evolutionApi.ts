@@ -51,10 +51,135 @@ async function waRequest<T = any>(
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
   if (!res.ok) {
-    const msg = data?.error || data?.message || `wa-service ${res.status}`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    // Hub/server error envelopes vary: { error: "msg", code }, { error:
+    // { code, message, details } } or { message }. Preserve code/details so
+    // screens can show a specific message instead of a raw JSON blob.
+    const envelope = data?.error && typeof data.error === "object" ? data.error : null;
+    const msg =
+      envelope?.message ||
+      (typeof data?.error === "string" ? data.error : null) ||
+      data?.message ||
+      `wa-service ${res.status}`;
+    const err: any = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    err.code = envelope?.code || data?.code || null;
+    err.status = res.status;
+    err.details = envelope?.details ?? data?.details ?? data;
+    throw err;
   }
   return data as T;
+}
+
+export type WhatsAppConnectMethod = "qr" | "pairing";
+
+export interface PairingCodeError {
+  code: string;
+  message: string;
+  upstream?: unknown;
+}
+
+/**
+ * Normaliza o número do fluxo "conectar com número de telefone".
+ * Aceita formatação (+55 (11) 99999-9999) e devolve só dígitos com DDI,
+ * que é o formato esperado pelo Hub/Evolution. Lança erro específico
+ * (code=invalid_number) antes de qualquer chamada de rede.
+ */
+export function normalizeWhatsAppNumber(value?: string | null): string | undefined {
+  if (value == null || String(value).trim() === "") return undefined;
+  const digits = String(value).replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) {
+    const err: any = new Error(
+      "Número inválido: informe o WhatsApp com DDI + DDD + número (ex.: +55 11 99999-9999)."
+    );
+    err.code = "invalid_number";
+    throw err;
+  }
+  return digits;
+}
+
+/** Código de pareamento do WhatsApp: 8 caracteres, exibido como XXXX-XXXX. */
+export function formatPairingCode(value?: string | null): string | null {
+  if (!value) return null;
+  const normalized = String(value).replace(/[\s-]/g, "").toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(normalized)) return null;
+  return `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+}
+
+/** Mensagem específica (PT) para cada falha do código de pareamento. */
+export function pairingErrorMessage(error: any): string {
+  const code = error?.code || error?.pairing_code_error?.code || error?.pairingCodeError?.code;
+  switch (code) {
+    case "invalid_number":
+    case "pairing_number_invalid":
+    case "validation_error":
+      return "Número inválido: confira o DDI + DDD + número do WhatsApp (ex.: +55 11 99999-9999) e tente de novo.";
+    case "pairing_code_not_returned":
+      return "O serviço WhatsApp não devolveu o código de pareamento para esse número. Confira se o número está correto, gere um novo código ou conecte pelo QR Code.";
+    case "pairing_code_invalid_format":
+      return "O serviço WhatsApp devolveu um código de pareamento em formato inválido. Gere um novo código ou conecte pelo QR Code.";
+    case "pairing_code_upstream_error":
+      return "O WhatsApp recusou gerar o código para esse número. Confira se ele tem WhatsApp ativo, gere um novo código ou conecte pelo QR Code.";
+    case "instance_already_connected":
+      return "Esta instância já está conectada.";
+    default:
+      return (
+        error?.pairing_code_error?.message ||
+        error?.pairingCodeError?.message ||
+        error?.message ||
+        "Não foi possível gerar o código de pareamento. Tente de novo ou conecte pelo QR Code."
+      );
+  }
+}
+
+function resolveNumberArg(
+  arg?: string | { number?: string | null } | null
+): string | undefined {
+  return normalizeWhatsAppNumber(typeof arg === "string" ? arg : arg?.number);
+}
+
+/**
+ * Normaliza create/connect do Hub para um contrato único na UI:
+ * qr_code/qrCode/base64 + pairing_code/pairingCode (XXXX-XXXX cru, 8 chars)
+ * + pairing_code_error/pairingCodeError. Nunca usa `code` como pareamento:
+ * esse campo é o payload cru do QR. Se o número foi pedido e nenhum código
+ * utilizável voltou, sintetiza o erro específico mesmo com Hub antigo.
+ */
+function normalizeConnectResult(data: any, requestedNumber?: string) {
+  if (!data || typeof data !== "object") return data;
+  const qr =
+    [data.qr_code, data.qrCode, data.base64, data.qrcode?.base64, data.qrcode?.qr_code,
+     data.data?.qr_code, data.data?.qrCode, data.data?.base64, data.data?.qrcode?.base64]
+      .find((v) => typeof v === "string" && v.trim().length > 0) || null;
+  const rawPairing =
+    data.pairing_code ?? data.pairingCode ?? data.qrcode?.pairingCode ??
+    data.data?.pairing_code ?? data.data?.pairingCode ?? data.data?.qrcode?.pairingCode ?? null;
+  let pairingCode = formatPairingCode(rawPairing)?.replace("-", "") ?? null;
+  let pairingError: PairingCodeError | null =
+    data.pairing_code_error ?? data.pairingCodeError ?? data.qrcode?.pairingCodeError ??
+    data.data?.pairing_code_error ?? data.data?.pairingCodeError ?? null;
+  if (rawPairing && !pairingCode && !pairingError) {
+    pairingError = {
+      code: "pairing_code_invalid_format",
+      message: "Evolution returned a pairing code with an invalid format; use the QR code or retry connect with the number",
+    };
+  }
+  if (requestedNumber && !pairingCode && !pairingError) {
+    pairingError = {
+      code: "pairing_code_not_returned",
+      message: "Evolution did not return a pairing code for this number; retry connect with the number or use the QR code",
+    };
+  }
+  if (pairingCode) pairingError = null;
+  return {
+    ...data,
+    qr_code: qr,
+    qrCode: qr,
+    base64: qr,
+    qrcode: { ...(data.qrcode || {}), base64: qr, pairingCode },
+    pairing_code: pairingCode,
+    pairingCode,
+    pairing_code_error: pairingError,
+    pairingCodeError: pairingError,
+  };
 }
 
 const enc = encodeURIComponent;
@@ -81,12 +206,26 @@ export const evoApi = {
   async fetchInstance(instanceName: string) {
     try { return await waRequest<any>(`/api/wa/instances/${enc(instanceName)}`); } catch { return null; }
   },
-  async createInstance(instanceName: string) {
+  /**
+   * Cria a instância. Com `number` (DDI+DDD+número), o Hub já pede o código
+   * de pareamento na criação e devolve pairing_code/pairing_code_error.
+   */
+  async createInstance(
+    instanceName: string,
+    numberOrOptions?: string | { number?: string | null } | null
+  ) {
+    const number = resolveNumberArg(numberOrOptions);
     try {
-      return await waRequest<any>("/api/wa/instances", { method: "POST", body: { name: instanceName } });
+      const data = await waRequest<any>("/api/wa/instances", {
+        method: "POST",
+        body: { name: instanceName, ...(number ? { number } : {}) },
+      });
+      return normalizeConnectResult(data, number);
     } catch (err: any) {
       const msg = String(err?.message || "");
       if (/exist|already/i.test(msg)) {
+        // Já existe: quem chama deve seguir para o connect (com o número,
+        // se o método escolhido for código) em vez de tratar como erro.
         return { instance: { instanceName }, alreadyExists: true };
       }
       throw err;
@@ -100,12 +239,34 @@ export const evoApi = {
     try { await waRequest(`/api/wa/instances/${enc(instanceName)}/logout`, { method: "POST" }); return true; }
     catch { return false; }
   },
-  async getQrCode(instanceName: string) {
-    try { return await waRequest<any>(`/api/wa/instances/${enc(instanceName)}/qr`); } catch { return null; }
+  /**
+   * Conecta a instância: sem número devolve o QR Code; com número devolve
+   * também pairing_code (ou pairing_code_error específico). Nome getQrCode
+   * mantido por compatibilidade; connectInstance é o alias explícito.
+   */
+  async getQrCode(
+    instanceName: string,
+    numberOrOptions?: string | { number?: string | null } | null
+  ) {
+    try { return await evoApi.getQrCodeStrict(instanceName, numberOrOptions); } catch { return null; }
   },
   /** Variante estrita para telas que precisam exibir o erro real do backend. */
-  async getQrCodeStrict(instanceName: string) {
-    return waRequest<any>(`/api/wa/instances/${enc(instanceName)}/qr`);
+  async getQrCodeStrict(
+    instanceName: string,
+    numberOrOptions?: string | { number?: string | null } | null
+  ) {
+    const number = resolveNumberArg(numberOrOptions);
+    const data = await waRequest<any>(`/api/wa/instances/${enc(instanceName)}/connect`, {
+      method: "POST",
+      body: number ? { number } : {},
+    });
+    return normalizeConnectResult(data, number);
+  },
+  async connectInstance(
+    instanceName: string,
+    numberOrOptions?: string | { number?: string | null } | null
+  ) {
+    return evoApi.getQrCodeStrict(instanceName, numberOrOptions);
   },
   async getInstanceStatus(instanceName: string) {
     try { return await waRequest<any>(`/api/wa/instances/${enc(instanceName)}/status`); } catch { return null; }
