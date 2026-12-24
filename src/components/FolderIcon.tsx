@@ -131,20 +131,20 @@ function FolderIconComponent({
 
 	return (
 		<>
-			<div ref={setDragRef} style={style}>
-				<div ref={setDropRef}>
+			<div ref={setDragRef} style={style} className="w-full min-w-0 max-w-full">
+				<div ref={setDropRef} className="w-full min-w-0 max-w-full">
 					<Card
 						onClick={(e) => {
 							e.stopPropagation();
 							onClick?.();
 						}}
-						className={`p-2 w-full min-w-0 h-32 ${isOver ? "bg-green-300 " : ""}
+						className={`p-2 w-full min-w-0 max-w-full h-32 ${isOver ? "bg-green-300 " : ""}
 				${isDragging ? "bg-green-400/40 z-[999] relative" : ""}`}
 					>
 						<div
 							{...listeners}
 							{...attributes}
-							className="cursor-grab active:cursor-grabbing w-full h-full flex flex-col justify-between"
+							className="cursor-grab active:cursor-grabbing w-full min-w-0 max-w-full h-full flex flex-col justify-between"
 						>
 							<CardHeader className="p-0 relative items-end justify-end">
 								<DropdownMenu.Root>
@@ -200,12 +200,12 @@ function FolderIconComponent({
 								</DropdownMenu.Root>
 							</CardHeader>
 
-							<CardContent className="flex flex-col items-center justify-center p-0 flex-1">
-								<span className="text-3xl">{emojiIcon || "📁"}</span>
-								<div className="flex flex-col items-center gap-0">
-									<span className="w-full break-words text-sm font-medium text-center text-gray-700 line-clamp-2" title={title}>{title}</span>
+							<CardContent className="flex w-full min-w-0 max-w-full flex-col items-center justify-center p-0 flex-1">
+								<span className="max-w-full shrink-0 truncate text-3xl">{emojiIcon || "📁"}</span>
+								<div className="flex w-full min-w-0 max-w-full flex-col items-center gap-0 px-0.5">
+									<span className="w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-sm font-medium text-center text-gray-700 line-clamp-2" title={title}>{title}</span>
 									{description && (
-										<span className="text-[10px] text-gray-500 text-center line-clamp-1 opacity-80 px-1">
+										<span className="w-full min-w-0 max-w-full truncate text-[10px] text-gray-500 text-center opacity-80 px-1" title={description}>
 											{description}
 										</span>
 									)}

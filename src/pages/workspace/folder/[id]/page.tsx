@@ -33,10 +33,15 @@ export default function FolderPage() {
 		},
 	});
 
+	// Grade pela largura REAL da main (auto-fill/minmax), nao pela viewport:
+	// com sidebar do workspace aberta + coluna de pastas + toolbar, os
+	// breakpoints md/lg/xl forcavam 4-8 colunas estreitas e o texto vazava.
+	// Agora cada card tem no minimo 140px e a linha quebra conforme o
+	// espaco que sobra (sidebar aberta/fechada, standalone ou embed).
 	return (
 		<div
 			ref={setNodeRef}
-			className={`w-full flex-1 px-0 ${isOver ? "" : ""}`}
+			className={`w-full min-w-0 max-w-full flex-1 px-0 ${isOver ? "" : ""}`}
 		>
 			<div
 				className={`py-3 w-full ${
@@ -46,9 +51,9 @@ export default function FolderPage() {
 				}`}
 			>
 				{currentItems.length > 0 ? (
-					<div className="grid w-full grid-cols-2 gap-2 px-2 min-[560px]:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-8">
+					<div className="grid w-full min-w-0 max-w-full grid-cols-[repeat(auto-fill,minmax(min(100%,140px),1fr))] gap-2 px-2 sm:gap-3">
 						{currentItems.map((item) => (
-							<div key={item.id} className="min-w-0 w-full">
+							<div key={item.id} className="min-w-0 w-full max-w-full">
 								{item.type === "folder" ? (
 								<FolderIcon
 									id={item.id}

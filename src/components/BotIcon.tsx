@@ -236,7 +236,7 @@ export default function BotIcon({
 
 	return (
 		<>
-			<div ref={setDragRef}>
+			<div ref={setDragRef} className="w-full min-w-0 max-w-full">
 				<div
 					ref={setDropRef}
 					onClick={() => {
@@ -244,17 +244,17 @@ export default function BotIcon({
 						onClick?.();
 					}}
 					style={style}
-					className={`${isDragging ? "bg-green-400/80 rounded-lg" : ""} ${isOver ? "" : ""}`}
+					className={`w-full min-w-0 max-w-full ${isDragging ? "bg-green-400/80 rounded-lg" : ""} ${isOver ? "" : ""}`}
 				>
 					<Card
-						className={`group p-2 flex flex-col bg-[rgb(70,1,92)] gap-0 w-full min-w-0 max-h-32 h-32 rounded-lg border shadow-[3px_3px_5px_rgba(0,0,0,0.5)] transition-colors ${
+						className={`group p-2 flex flex-col bg-[rgb(70,1,92)] gap-0 w-full min-w-0 max-w-full max-h-32 h-32 rounded-lg border shadow-[3px_3px_5px_rgba(0,0,0,0.5)] transition-colors ${
 							isPublished
 								? "border-white hover:border-green-400"
 								: "border-red-400/80 hover:border-red-300"
 						}`}
 					>
-						<div className="w-full h-full flex flex-col justify-between">
-							<CardHeader className=" p-0 flex flex-row items-center h-fit space-y-0">
+						<div className="w-full min-w-0 max-w-full h-full flex flex-col justify-between">
+							<CardHeader className="p-0 flex w-full min-w-0 max-w-full flex-row items-center h-fit space-y-0">
 								<button
 									type="button"
 									onClick={handleTogglePublish}
@@ -268,7 +268,7 @@ export default function BotIcon({
 												? "Clique para despublicar"
 												: "Clique para publicar"
 									}
-									className={`flex flex-1 gap-1 items-center text-sm h-5 cursor-pointer disabled:opacity-60 ${
+									className={`flex min-w-0 flex-1 gap-1 items-center text-sm h-5 cursor-pointer disabled:opacity-60 ${
 										isPublished ? "text-green-400" : "text-red-400"
 									}`}
 								>
@@ -337,16 +337,16 @@ export default function BotIcon({
 							<CardContent
 								{...listeners}
 								{...attributes}
-								className="cursor-grab active:cursor-grabbing w-full flex-col items-center justify-center p-0 m-0 flex flex-1"
+								className="cursor-grab active:cursor-grabbing w-full min-w-0 max-w-full flex-col items-center justify-center p-0 m-0 flex flex-1"
 								title={!isPublished ? "Bot despublicado — rota pública desativada" : undefined}
 							>
-								<span className="text-2xl ">{emojiIcon || "🤖"}</span>
-								<div className="flex flex-col items-center gap-0">
-									<span className={`w-full break-words text-sm font-medium text-center line-clamp-2 ${isPublished ? "text-white" : "text-red-300"}`}>
+								<span className="max-w-full shrink-0 truncate text-2xl">{emojiIcon || "🤖"}</span>
+								<div className="flex w-full min-w-0 max-w-full flex-col items-center gap-0 px-0.5">
+									<span title={title} className={`w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-sm font-medium text-center line-clamp-2 ${isPublished ? "text-white" : "text-red-300"}`}>
 										{title}
 									</span>
 									{description && (
-										<span className="text-[10px] text-gray-300 text-center line-clamp-1 opacity-80 px-1">
+										<span className="w-full min-w-0 max-w-full truncate text-[10px] text-gray-300 text-center opacity-80 px-1" title={description}>
 											{description}
 										</span>
 									)}
