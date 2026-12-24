@@ -261,19 +261,81 @@ Deno.serve(async req => {
     .upsert({ workspace_id: workspaceId, user_id: userId, role: "owner" }, { onConflict: "workspace_id,user_id", ignoreDuplicates: true });
   if (memberError) return json(500, { success: false, error: "Falha ao associar usuário ao workspace", details: memberError.message }, origin);
 
-  const { data: key, error: keyError } = await admin.from("api_keys").select("key_value")
-    .eq("workspace_id", workspaceId).eq("is_active", true).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (keyError) return json(500, { success: false, error: "Falha ao consultar API Key", details: keyError.message }, origin);
-  let apiKey = key?.key_value;
-  if (!apiKey) {
-    const { data: generated, error } = await admin.rpc("generate_api_key");
-    if (error || !generated) return json(500, { success: false, error: "Falha ao gerar API Key", details: error?.message }, origin);
-    apiKey = generated;
-    const { error: saveError } = await admin.from("api_keys").insert({
-      name: "Zailom Booking Auto-Provisioned", workspace_id: workspaceId,
-      key_value: apiKey, created_by: userId, is_active: true,
-    });
-    if (saveError) return json(500, { success: false, error: "Falha ao salvar API Key", details: saveError.message }, origin);
+  // Chave da Public API do Flow (flow-api): SOMENTE flow_api_keys, no formato
+  // zf_live_<64 hex>, criada pela RPC create_flow_api_key (o plaintext volta
+  // uma única vez e nunca é gravado; no banco fica só o SHA-256). A tabela
+  // legada api_keys (tmk_) NÃO é mais usada aqui: a flow-api a rejeita.
+  //
+  // Rotação a cada (re)provisionamento, nesta ordem para nunca deixar o
+  // workspace sem chave válida nem revogar chave manual:
+  //   1. fotografa as chaves automáticas ativas anteriores (mesmo workspace
+  //      E mesmo nome automático);
+  //   2. cria a chave nova via RPC e valida o formato — se falhar, nada é
+  //      revogado e a chave anterior continua valendo;
+  //   3. só então revoga as anteriores da foto (nunca chaves com outro nome,
+  //      criadas manualmente na UI). Se a revogação falhar, revoga a nova
+  //      como compensação e devolve erro, mantendo a anterior válida.
+  const AUTO_KEY_NAME = "Zailom Booking Auto-Provisioned";
+  const AUTO_KEY_SCOPES = ["workspace:read", "instances:read", "bots:read", "messages:send"];
+
+  const { data: previousKeys, error: previousKeysError } = await admin
+    .from("flow_api_keys").select("id")
+    .eq("workspace_id", workspaceId).eq("name", AUTO_KEY_NAME).is("revoked_at", null);
+  if (previousKeysError) {
+    return json(500, { success: false, error: "Falha ao consultar chaves automáticas anteriores do Flow (migration flow_api_keys aplicada?)", details: previousKeysError.message }, origin);
+  }
+  const previousKeyIds = (previousKeys ?? []).map((row: { id: string }) => row.id);
+
+  const { data: createdKey, error: createKeyError } = await admin.rpc("create_flow_api_key", {
+    _workspace_id: workspaceId,
+    _name: AUTO_KEY_NAME,
+    _scopes: AUTO_KEY_SCOPES,
+    _expires_at: null,
+  });
+  if (createKeyError) {
+    return json(500, { success: false, error: "Falha ao criar chave da API do Flow via create_flow_api_key (migration aplicada e service_role liberado?)", details: createKeyError.message }, origin);
+  }
+  const createdKeyRow = Array.isArray(createdKey) ? createdKey[0] : createdKey;
+  const apiKey = createdKeyRow?.plaintext ?? createdKeyRow?.plaintext_key;
+  if (!createdKeyRow?.id || typeof apiKey !== "string" || !/^zf_live_[a-f0-9]{64}$/.test(apiKey)) {
+    // Não revoga a anterior: o Booking continua com a chave que já tinha.
+    return json(500, { success: false, error: "create_flow_api_key não devolveu uma chave zf_live_ válida; chave anterior mantida" }, origin);
+  }
+  const apiKeyScopes: string[] = Array.isArray(createdKeyRow.scopes) && createdKeyRow.scopes.length
+    ? createdKeyRow.scopes
+    : AUTO_KEY_SCOPES;
+
+  if (previousKeyIds.length) {
+    const revokedAt = new Date().toISOString();
+    const { error: revokeError } = await admin.from("flow_api_keys")
+      .update({ revoked_at: revokedAt, updated_at: revokedAt })
+      .eq("workspace_id", workspaceId).eq("name", AUTO_KEY_NAME)
+      .in("id", previousKeyIds).is("revoked_at", null);
+    if (revokeError) {
+      // Compensação: sem revogar as anteriores, a nova não pode ser entregue
+      // (duas automáticas válidas). Revoga a nova e mantém as anteriores.
+      const { error: compensateError } = await admin.from("flow_api_keys")
+        .update({ revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq("id", createdKeyRow.id).eq("workspace_id", workspaceId).is("revoked_at", null);
+      return json(500, {
+        success: false,
+        error: "Falha ao revogar a chave automática anterior do Flow; rotação abortada e chave anterior mantida",
+        details: compensateError
+          ? `${revokeError.message} | compensação também falhou: ${compensateError.message}`
+          : revokeError.message,
+      }, origin);
+    }
+    // Auditoria best-effort: a rotação já vale; falhar aqui não pode impedir
+    // a entrega da chave nova (a anterior já foi revogada).
+    const { error: auditError } = await admin.from("flow_api_key_audit").insert(
+      previousKeyIds.map((keyId: string) => ({
+        key_id: keyId,
+        workspace_id: workspaceId,
+        event: "revoked",
+        metadata: { reason: "auto_provision_rotation", replaced_by: createdKeyRow.id, name: AUTO_KEY_NAME },
+      })),
+    );
+    if (auditError) console.error("flow_api_key_audit (rotação) falhou:", auditError.message);
   }
   // Contrato wa: Booking pode enviar wa_tenant_id (tenant dele no wa-service);
 // persistimos para o Flow usar/devolver o mesmo tenant. Sem ele, o tenant é
@@ -293,9 +355,22 @@ Deno.serve(async req => {
       waTenantId = incomingWaTenant;
     }
   }
+  // Base pública da flow-api para o consumidor (Booking) não precisar adivinhar:
+  // FLOW_API_BASE_URL nos secrets, senão a própria function deste projeto.
+  const flowApiBaseUrl = (Deno.env.get("FLOW_API_BASE_URL") || `${supabaseUrl.replace(/\/$/, "")}/functions/v1/flow-api`).replace(/\/$/, "");
   return json(200, {
     success: true, workspace_id: workspaceId, flow_workspace_id: workspaceId,
-    api_key: apiKey, user_id: userId,
+    // Plaintext zf_live_...: entregue uma única vez, a cada provisionamento
+    // (rotação). O Booking deve sobrescrever a chave guardada com esta.
+    api_key: apiKey,
+    api_key_id: createdKeyRow.id,
+    api_key_prefix: createdKeyRow.key_prefix ?? null,
+    api_key_last_four: createdKeyRow.key_last_four ?? null,
+    api_key_scopes: apiKeyScopes,
+    scopes: apiKeyScopes,
+    flow_api_base_url: flowApiBaseUrl,
+    api_base_url: flowApiBaseUrl,
+    user_id: userId,
     wa_tenant_id: waTenantId,
     wa_product: isBooking ? "booking" : "flow",
     wa_product_tenant_id: isBooking ? String(body.company_id) : workspaceId,

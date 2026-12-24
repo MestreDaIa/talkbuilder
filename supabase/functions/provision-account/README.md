@@ -155,3 +155,34 @@ if (!result.ok) throw new Error(result.error);
   endpoint protegido pela validação de JWT acima.
 - CORS: por padrão libera `https://flow-appoint.lovable.app` e qualquer
   `*.lovable.app`. Edite `ALLOWED_ORIGINS` em `index.ts` pra produção.
+
+## Chave da API do Flow (`api_key`) — rotação a cada provisionamento
+
+A resposta `200` inclui a chave da Public API do Flow (`flow-api`), criada na
+tabela `flow_api_keys` pela RPC `create_flow_api_key`:
+
+```json
+{
+  "success": true,
+  "workspace_id": "uuid",
+  "api_key": "zf_live_<64 hex>",
+  "api_key_id": "uuid",
+  "api_key_scopes": ["workspace:read", "instances:read", "bots:read", "messages:send"],
+  "scopes": ["workspace:read", "instances:read", "bots:read", "messages:send"],
+  "flow_api_base_url": "https://<projeto>.supabase.co/functions/v1/flow-api"
+}
+```
+
+- O plaintext `zf_live_...` é entregue **uma única vez** por chamada; no banco
+  fica só o SHA-256. O Booking deve **sobrescrever** a chave guardada a cada
+  (re)provisionamento.
+- Reprovisionar **rotaciona**: a chave automática anterior do mesmo workspace
+  (nome `Zailom Booking Auto-Provisioned`) é revogada depois que a nova é
+  criada. Chaves criadas manualmente na UI (outro nome) nunca são revogadas.
+- A tabela legada `api_keys` (chaves `tmk_`) não é mais usada aqui — a
+  `flow-api` só aceita `zf_live_`.
+- Pré-requisito no banco: migration
+  `supabase/migrations/20261224030000_flow_api_keys_v3_service_role.sql`
+  aplicada (consolida `docs/flow-api-keys-setup.sql` + v2 + v3 e libera a RPC
+  para `service_role`). `FLOW_API_BASE_URL` nos secrets sobrescreve a base
+  devolvida, se a `flow-api` estiver atrás de domínio próprio.
