@@ -360,8 +360,7 @@ Deno.serve(async (req) => {
     // POST /v1/workspace/members/sync — Booking sincroniza membros (idempotente).
     // Chave determina o workspace; company_id precisa ser o do vínculo Booking.
     // Body: { company_id, members: [{ employee_id, email, display_name?, role, status? }] }
-    // role: owner|admin|editor|viewer. status: active (padrão) |
-    // pending_access (registrado revogado, sem acesso) | inactive/desligado.
+    // role: owner|admin|editor|viewer. status: active (padrão) | inactive/desligado.
     // Ausente da lista ou inativo = acesso revogado (membro + credencial).
     if (req.method === "POST" && route.length === 3 && route[0] === "workspace" && route[1] === "members" && route[2] === "sync") {
       const auth = await authenticateFlowRequest(req, { requireScope: null, route: "/v1/workspace/members/sync" });
@@ -381,26 +380,30 @@ Deno.serve(async (req) => {
       if (String(link.external_company_id) !== companyId) {
         return jsonResponse({ error: "company_id não corresponde ao workspace da chave", code: "company_mismatch" }, 403);
       }
+      // Nome do workspace = empresa do Booking (nunca e-mail).
+      const rawWsName = String(body?.workspace?.name ?? body?.company_name ?? "").trim();
+      const wsName = rawWsName.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "").replace(/\s+Workspace$/i, "").replace(/\s+/g, " ").trim();
+      if (wsName && wsName.toLowerCase() !== "workspace") {
+        await supabase.from("workspaces").update({ name: wsName }).eq("id", workspaceId);
+        await supabase.from("booking_workspace_links").update({ company_name: wsName })
+          .eq("source", "booking").eq("workspace_id", workspaceId);
+      }
       const ROLES = ["owner", "admin", "editor", "viewer"];
       const activeIds = new Set();
-      const pendingIds = new Set();
       const results = [];
       for (const m of members) {
         const employeeId = String(m?.employee_id ?? "").trim();
         const email = String(m?.email ?? "").trim().toLowerCase();
         const role = String(m?.role ?? "viewer").trim().toLowerCase();
         const status = String(m?.status ?? "active").trim().toLowerCase();
-        const pending = status === "pending_access" || status === "pending" || m?.pending_access === true;
-        const inactive = ["inactive", "desligado", "revoked", "disabled", "removed"].includes(status) || m?.active === false;
-        if (!employeeId || !ROLES.includes(role) || (!inactive && !email)) {
+        if (!employeeId || !email || !ROLES.includes(role)) {
           return jsonResponse({ error: `Membro inválido (employee_id, email e role owner/admin/editor/viewer): ${employeeId || email || "?"}` }, 400);
         }
-        if (inactive) {
+        if (["inactive", "desligado", "revoked", "disabled"].includes(status)) {
           results.push({ employee_id: employeeId, status: "revoked" });
           continue;
         }
-        if (!pending) activeIds.add(employeeId);
-        else pendingIds.add(employeeId);
+        activeIds.add(employeeId);
         let { data: profile } = await supabase.from("profiles").select("id").ilike("email", email).maybeSingle();
         let userId = profile?.id ?? null;
         if (!userId) {
@@ -419,43 +422,47 @@ Deno.serve(async (req) => {
         if (m.display_name) {
           await supabase.from("profiles").update({ display_name: String(m.display_name) }).eq("id", userId);
         }
+        const { data: existingMember } = await supabase.from("workspace_members")
+          .select("source,local_role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
+        const wasLocal = existingMember?.source === "flow" || existingMember?.source === "both";
         const { error: memberErr } = await supabase.from("workspace_members").upsert({
-          workspace_id: workspaceId, user_id: userId, role, source: "booking",
-          external_company_id: companyId, external_employee_id: employeeId,
-          revoked_at: pending ? new Date().toISOString() : null,
+          workspace_id: workspaceId, user_id: userId, role,
+          source: wasLocal ? "both" : "booking",
+          local_role: existingMember?.local_role ?? null,
+          external_company_id: companyId, external_employee_id: employeeId, revoked_at: null,
           updated_at: new Date().toISOString(),
         }, { onConflict: "workspace_id,user_id" });
         if (memberErr) return jsonResponse({ error: "Falha ao sincronizar membro", details: memberErr.message }, 500);
-        if (pending) {
-          await supabase.from("flow_workspace_credentials").delete()
-            .eq("workspace_id", workspaceId).eq("user_id", userId);
-        } else if (role === "owner") {
+        if (role === "owner") {
           await supabase.from("workspaces").update({ owner_id: userId }).eq("id", workspaceId);
         }
-        results.push({ employee_id: employeeId, user_id: userId, role, status: pending ? "pending_access" : "active" });
+        results.push({ employee_id: employeeId, user_id: userId, role, status: "active" });
       }
       // Revoga sincronizados ausentes/inativos (não mexe em membro manual/standalone).
       const { data: synced } = await supabase.from("workspace_members")
-        .select("user_id,external_employee_id")
-        .eq("workspace_id", workspaceId).eq("source", "booking").eq("external_company_id", companyId);
+        .select("user_id,external_employee_id,source,local_role")
+        .eq("workspace_id", workspaceId).in("source", ["booking", "both"]).eq("external_company_id", companyId);
       let revoked = 0;
       for (const row of synced ?? []) {
-        if (row.external_employee_id && (activeIds.has(String(row.external_employee_id)) || pendingIds.has(String(row.external_employee_id)))) continue;
+        if (row.external_employee_id && activeIds.has(String(row.external_employee_id))) continue;
+        if (row.source === "both") {
+          // Também é membro local do Flow: perde só a origem Booking.
+          const { error: downErr } = await supabase.from("workspace_members").update({
+            source: "flow", role: row.local_role || "editor",
+            external_company_id: null, external_employee_id: null, revoked_at: null,
+            updated_at: new Date().toISOString(),
+          }).eq("workspace_id", workspaceId).eq("user_id", row.user_id);
+          if (!downErr) revoked++;
+          continue;
+        }
         await supabase.from("flow_workspace_credentials").delete()
           .eq("workspace_id", workspaceId).eq("user_id", row.user_id);
         const { error: delErr } = await supabase.from("workspace_members").delete()
           .eq("workspace_id", workspaceId).eq("user_id", row.user_id);
         if (!delErr) revoked++;
       }
-      // Sem owner ativo restante, workspace volta a aguardar proprietário.
-      const { data: remainingOwners } = await supabase.from("workspace_members")
-        .select("user_id").eq("workspace_id", workspaceId).eq("role", "owner").is("revoked_at", null);
-      if (!remainingOwners?.length) {
-        await supabase.from("workspaces").update({ owner_id: null }).eq("id", workspaceId);
-      }
       return jsonResponse({ success: true, workspace_id: workspaceId, company_id: companyId,
-        active: activeIds.size, pending_access: pendingIds.size, revoked,
-        owner_status: remainingOwners?.length ? "active" : "awaiting_owner", members: results });
+        active: activeIds.size, revoked, members: results });
     }
 
     return jsonResponse({ error: "Rota não encontrada" }, 404);

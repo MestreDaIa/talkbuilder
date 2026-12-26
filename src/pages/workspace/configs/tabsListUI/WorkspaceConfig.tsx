@@ -24,6 +24,7 @@ export default function WorkspaceConfig() {
   const { currentWorkspace, profile } = useAuth();
   const [loading, setLoading] = useState(true);
   const [provisioned, setProvisioned] = useState(false);
+  const [myRole, setMyRole] = useState<string>("");
   const [members, setMembers] = useState<any[]>([]);
   const [busyMember, setBusyMember] = useState<string | null>(null);
   const { register, handleSubmit, control, reset, formState: { errors, isSubmitting } } = useForm<FormData>({
@@ -37,6 +38,7 @@ export default function WorkspaceConfig() {
     fetchWorkspaceContext(currentWorkspace, profile).then((ctx) => {
       if (cancelled) return;
       setProvisioned(ctx.provisioned);
+      setMyRole(String(ctx.workspace.role || ""));
       reset({ workspaceName: ctx.workspace.name, fusoHours: ctx.workspace.timezone, language: ctx.workspace.language });
       setLoading(false);
     });
@@ -51,6 +53,10 @@ export default function WorkspaceConfig() {
         setMembers((data ?? []).map((m: any) => ({
           user_id: m.user_id, name: m.display_name || `Usuário ${String(m.user_id).slice(0, 4)}`,
           email: m.email || "Sem e-mail", role: String(m.role || "viewer").toLowerCase(),
+          source: String(m.source || "flow"),
+          local_role: m.local_role ? String(m.local_role).toLowerCase() : null,
+          is_booking: m.is_booking ?? ["booking", "both"].includes(String(m.source || "flow")),
+          is_local: m.is_local ?? ["flow", "both"].includes(String(m.source || "flow")),
         })));
       });
   }, [currentWorkspace?.id]);
@@ -72,18 +78,29 @@ export default function WorkspaceConfig() {
       { p_workspace_id: currentWorkspace.id, p_user_id: member.user_id, p_role: role });
     setBusyMember(null);
     if (error) { toast({ title: "Não foi possível alterar o papel", description: error.message, variant: "destructive" }); loadMembers(); return; }
-    setMembers((prev) => prev.map((m) => m.user_id === member.user_id ? { ...m, role } : m));
-    toast({ title: "Papel atualizado", description: `${member.name} agora é ${ROLE_LABEL[role]}.` });
+    setMembers((prev) => prev.map((m) => m.user_id === member.user_id
+      ? { ...m, local_role: role, role: m.source === "both" ? m.role : role } : m));
+    toast({ title: "Papel local atualizado", description: member.source === "both"
+      ? `${member.name} continua com o papel do Booking; o papel local (${ROLE_LABEL[role]}) vale se a permissão do Booking sair.`
+      : `${member.name} agora é ${ROLE_LABEL[role]}.` });
   }
   async function removeMember(member: any) {
-    if (!window.confirm(`Remover ${member.name} deste workspace?`)) return;
+    if (!window.confirm(member.source === "both"
+      ? `Remover o acesso local de ${member.name}? Ele continua membro pelo Zailom Booking.`
+      : `Remover ${member.name} deste workspace?`)) return;
     setBusyMember(member.user_id);
     const { error } = await getSupabase().rpc("remove_workspace_member",
       { p_workspace_id: currentWorkspace.id, p_user_id: member.user_id });
     setBusyMember(null);
     if (error) { toast({ title: "Não foi possível remover", description: error.message, variant: "destructive" }); return; }
-    setMembers((prev) => prev.filter((m) => m.user_id !== member.user_id));
-    toast({ title: "Membro removido" });
+    if (member.source === "both") {
+      setMembers((prev) => prev.map((m) => m.user_id === member.user_id
+        ? { ...m, source: "booking", is_local: false, local_role: null } : m));
+      toast({ title: "Acesso local removido", description: `${member.name} continua membro pelo Zailom Booking.` });
+    } else {
+      setMembers((prev) => prev.filter((m) => m.user_id !== member.user_id));
+      toast({ title: "Membro removido" });
+    }
   }
 
   const selectCls = "bg-white text-gray-900 border-gray-300 focus:ring-primary/20";
@@ -141,13 +158,13 @@ export default function WorkspaceConfig() {
           <div className="space-y-1">
             <CardTitle className="text-xl font-bold text-gray-800">Membros da Equipe</CardTitle>
             <CardDescription className="text-gray-500">
-              {provisioned ? "Membros sincronizados pelo Zailom Booking (somente leitura)" : "Gerencie os membros da sua equipe e suas permissões"}
+              {provisioned ? "Membros do Booking (somente leitura) e membros locais do Flow (editáveis aqui)" : "Gerencie os membros da sua equipe e suas permissões"}
             </CardDescription>
           </div>
-          {!provisioned && <InviteMemberDialog onInvited={loadMembers} />}
+          {["owner", "admin"].includes(myRole) && <InviteMemberDialog onInvited={loadMembers} />}
         </CardHeader>
         <CardContent className="pt-6">
-          {provisioned && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{BOOKING_MANAGED_MSG} Convites e papéis são definidos no Booking.</div>}
+          {provisioned && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Membros marcados como <strong>Booking</strong> são sincronizados pelas permissões do Zailom Booking (somente leitura aqui). Você também pode convidar <strong>membros locais do Flow</strong>: eles existem só aqui e a sincronização do Booking não apaga esses membros.</div>}
           <div className="space-y-3">
             {members.length ? members.map((member) => (
               <div key={member.user_id} className="flex flex-col md:flex-row md:items-center justify-between p-4 rounded-xl border border-gray-100 bg-gray-50/30 gap-4">
@@ -157,13 +174,15 @@ export default function WorkspaceConfig() {
                   </div>
                   <div className="flex flex-col">
                     <p className="font-bold text-gray-800">{member.name}
-                      <span className="text-[10px] bg-amber-100 text-amber-700 px-1 rounded ml-2">{ROLE_LABEL[member.role] ?? member.role}</span></p>
+                      <span className="text-[10px] bg-amber-100 text-amber-700 px-1 rounded ml-2">{ROLE_LABEL[member.role] ?? member.role}</span>
+                      {member.is_booking && <span className="text-[10px] bg-blue-100 text-blue-700 px-1 rounded ml-1">Booking</span>}
+                      {member.is_local && <span className="text-[10px] bg-emerald-100 text-emerald-700 px-1 rounded ml-1">Local do Flow</span>}</p>
                     <p className="text-sm text-gray-500">{member.email}</p>
                   </div>
                 </div>
-                {!provisioned && member.role !== "owner" && (
+                {member.is_local && member.role !== "owner" && ["owner", "admin"].includes(myRole) && (
                   <div className="flex items-center gap-3">
-                    <Select value={member.role} disabled={busyMember === member.user_id}
+                    <Select value={member.local_role || member.role} disabled={busyMember === member.user_id}
                       onValueChange={(role) => changeRole(member, role)}>
                       <SelectTrigger className={`w-[150px] ${selectCls}`}><SelectValue /></SelectTrigger>
                       <SelectContent>

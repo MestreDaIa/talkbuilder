@@ -119,7 +119,7 @@ export function InviteMemberDialog({ onInvited }: { onInvited?: () => void } = {
         <DialogHeader>
           <DialogTitle>Convidar para a Equipe</DialogTitle>
           <DialogDescription>
-            Envie um convite para que novos membros se juntem ao seu workspace.
+            Membro local do Flow: existe só neste workspace e não entra no Zailom Booking.
           </DialogDescription>
         </DialogHeader>
         
