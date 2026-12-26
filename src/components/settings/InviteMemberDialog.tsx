@@ -23,7 +23,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../hooks/use-toast";
 import { Copy, Loader2 } from "lucide-react";
 
-export function InviteMemberDialog() {
+export function InviteMemberDialog({ onInvited }: { onInvited?: () => void } = {}) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("editor");
   const [loading, setLoading] = useState(false);
@@ -74,7 +74,7 @@ export function InviteMemberDialog() {
       if (!inviteToken) throw new Error("Convite criado, mas o token não foi retornado pelo banco.");
 
       const link = `${window.location.origin}/invite/${inviteToken}`;
-      setInviteLink(link);
+      setInviteLink(link); onInvited?.();
       
       toast({
         title: "Convite gerado!",
@@ -130,7 +130,7 @@ export function InviteMemberDialog() {
               <Input
                 id="email"
                 type="email"
-                placeholder="email@exemplo.com"
+                placeholder="email@exemplo.com" className="bg-white text-gray-900 border-gray-300 placeholder:text-gray-400"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
@@ -138,12 +138,13 @@ export function InviteMemberDialog() {
             <div className="grid gap-2">
               <Label htmlFor="role">Cargo</Label>
               <Select value={role} onValueChange={setRole}>
-                <SelectTrigger id="role">
+                <SelectTrigger id="role" className="bg-white text-gray-900 border-gray-300">
                   <SelectValue placeholder="Selecione o cargo" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="admin">Administrador</SelectItem>
                   <SelectItem value="editor">Editor</SelectItem>
+                  <SelectItem value="viewer">Visualizador</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -154,7 +155,7 @@ export function InviteMemberDialog() {
               Convite criado! Envie o link abaixo para o novo membro:
             </div>
             <div className="flex gap-2">
-              <Input value={inviteLink} readOnly className="bg-gray-50" />
+              <Input value={inviteLink} readOnly className="bg-white text-gray-900 border-gray-300" />
               <Button size="icon" variant="outline" onClick={copyToClipboard}>
                 <Copy className="h-4 w-4" />
               </Button>

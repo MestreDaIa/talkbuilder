@@ -306,7 +306,7 @@ export default function UserProfile() {
 											setDraft({ ...draft, display_name: e.target.value })
 										}
 										placeholder="Seu nome"
-										className="text-gray-800 text-center border rounded-md px-2 py-1"
+										className="bg-white text-gray-900 placeholder:text-gray-400 text-center border border-gray-300 rounded-md px-2 py-1"
 									/>
 								) : (
 									<span className="text-gray-800">
@@ -320,7 +320,7 @@ export default function UserProfile() {
 											setDraft({ ...draft, job_title: e.target.value })
 										}
 										placeholder="Seu cargo"
-										className="text-gray-500 text-sm text-center border rounded-md px-2 py-1"
+										className="bg-white text-gray-900 placeholder:text-gray-400 text-sm text-center border border-gray-300 rounded-md px-2 py-1"
 									/>
 								) : (
 									<span className="text-gray-500 text-sm">
@@ -379,7 +379,7 @@ export default function UserProfile() {
 													setDraft({ ...draft, phone: e.target.value })
 												}
 												placeholder="(00) 00000-0000"
-												className="text-gray-700 text-sm border rounded-md px-2 py-1 mt-1"
+												className="bg-white text-gray-900 placeholder:text-gray-400 text-sm border border-gray-300 rounded-md px-2 py-1 mt-1"
 											/>
 										) : (
 											<span className="text-gray-500 text-sm">
@@ -402,7 +402,7 @@ export default function UserProfile() {
 													setDraft({ ...draft, location: e.target.value })
 												}
 												placeholder="Cidade, Estado"
-												className="text-gray-700 text-sm border rounded-md px-2 py-1 mt-1"
+												className="bg-white text-gray-900 placeholder:text-gray-400 text-sm border border-gray-300 rounded-md px-2 py-1 mt-1"
 											/>
 										) : (
 											<span className="text-gray-500 text-sm">

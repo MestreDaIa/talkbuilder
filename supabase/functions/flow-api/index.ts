@@ -356,6 +356,92 @@ Deno.serve(async (req) => {
       return jsonResponse({ data });
     }
 
+
+    // POST /v1/workspace/members/sync — Booking sincroniza membros (idempotente).
+    // Chave determina o workspace; company_id precisa ser o do vínculo Booking.
+    // Body: { company_id, members: [{ employee_id, email, display_name?, role, status? }] }
+    // role: owner|admin|editor|viewer. status: active (padrão) | inactive/desligado.
+    // Ausente da lista ou inativo = acesso revogado (membro + credencial).
+    if (req.method === "POST" && route.length === 3 && route[0] === "workspace" && route[1] === "members" && route[2] === "sync") {
+      const auth = await authenticateFlowRequest(req, { requireScope: null, route: "/v1/workspace/members/sync" });
+      if (auth.error) return jsonResponse(auth.error.body, auth.error.status);
+      const { supabase, workspaceId, scopes } = auth.ctx;
+      if (!scopes.includes("members:sync") && !scopes.includes("workspace:read")) {
+        return jsonResponse({ error: "Chave sem escopo necessário: members:sync", code: "insufficient_scope" }, 403);
+      }
+      let body;
+      try { body = await req.json(); } catch { return jsonResponse({ error: "JSON inválido" }, 400); }
+      const companyId = String(body?.company_id ?? "").trim();
+      const members = Array.isArray(body?.members) ? body.members : null;
+      if (!companyId || !members) return jsonResponse({ error: "company_id e members[] são obrigatórios" }, 400);
+      const { data: link } = await supabase.from("booking_workspace_links")
+        .select("external_company_id").eq("source", "booking").eq("workspace_id", workspaceId).maybeSingle();
+      if (!link) return jsonResponse({ error: "Workspace não provisionado pelo Booking" }, 403);
+      if (String(link.external_company_id) !== companyId) {
+        return jsonResponse({ error: "company_id não corresponde ao workspace da chave", code: "company_mismatch" }, 403);
+      }
+      const ROLES = ["owner", "admin", "editor", "viewer"];
+      const activeIds = new Set();
+      const results = [];
+      for (const m of members) {
+        const employeeId = String(m?.employee_id ?? "").trim();
+        const email = String(m?.email ?? "").trim().toLowerCase();
+        const role = String(m?.role ?? "viewer").trim().toLowerCase();
+        const status = String(m?.status ?? "active").trim().toLowerCase();
+        if (!employeeId || !email || !ROLES.includes(role)) {
+          return jsonResponse({ error: `Membro inválido (employee_id, email e role owner/admin/editor/viewer): ${employeeId || email || "?"}` }, 400);
+        }
+        if (["inactive", "desligado", "revoked", "disabled"].includes(status)) {
+          results.push({ employee_id: employeeId, status: "revoked" });
+          continue;
+        }
+        activeIds.add(employeeId);
+        let { data: profile } = await supabase.from("profiles").select("id").ilike("email", email).maybeSingle();
+        let userId = profile?.id ?? null;
+        if (!userId) {
+          const { data: users, error: listErr } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+          if (listErr) return jsonResponse({ error: "Falha ao consultar usuários", details: listErr.message }, 500);
+          userId = users.users.find((u) => u.email?.toLowerCase() === email)?.id ?? null;
+        }
+        if (!userId) {
+          const { data: created, error: createErr } = await supabase.auth.admin.createUser({
+            email, email_confirm: true,
+            user_metadata: { display_name: m.display_name || undefined },
+          });
+          if (createErr || !created?.user) return jsonResponse({ error: "Falha ao criar usuário do membro", details: createErr?.message }, 500);
+          userId = created.user.id;
+        }
+        if (m.display_name) {
+          await supabase.from("profiles").update({ display_name: String(m.display_name) }).eq("id", userId);
+        }
+        const { error: memberErr } = await supabase.from("workspace_members").upsert({
+          workspace_id: workspaceId, user_id: userId, role, source: "booking",
+          external_company_id: companyId, external_employee_id: employeeId, revoked_at: null,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "workspace_id,user_id" });
+        if (memberErr) return jsonResponse({ error: "Falha ao sincronizar membro", details: memberErr.message }, 500);
+        if (role === "owner") {
+          await supabase.from("workspaces").update({ owner_id: userId }).eq("id", workspaceId);
+        }
+        results.push({ employee_id: employeeId, user_id: userId, role, status: "active" });
+      }
+      // Revoga sincronizados ausentes/inativos (não mexe em membro manual/standalone).
+      const { data: synced } = await supabase.from("workspace_members")
+        .select("user_id,external_employee_id")
+        .eq("workspace_id", workspaceId).eq("source", "booking").eq("external_company_id", companyId);
+      let revoked = 0;
+      for (const row of synced ?? []) {
+        if (row.external_employee_id && activeIds.has(String(row.external_employee_id))) continue;
+        await supabase.from("flow_workspace_credentials").delete()
+          .eq("workspace_id", workspaceId).eq("user_id", row.user_id);
+        const { error: delErr } = await supabase.from("workspace_members").delete()
+          .eq("workspace_id", workspaceId).eq("user_id", row.user_id);
+        if (!delErr) revoked++;
+      }
+      return jsonResponse({ success: true, workspace_id: workspaceId, company_id: companyId,
+        active: activeIds.size, revoked, members: results });
+    }
+
     return jsonResponse({ error: "Rota não encontrada" }, 404);
   } catch (error) {
     console.error("[flow-api] erro não tratado:", error);

@@ -48,3 +48,6 @@ verify_jwt = false
 
 [functions.exchange-booking-embed-token]
 verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = true

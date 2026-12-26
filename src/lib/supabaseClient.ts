@@ -113,65 +113,21 @@ export const supabaseClient: SupabaseClient = new Proxy({} as SupabaseClient, {
 });
 
 // -----------------------------------------------------------------------------
-// CLIENT DB (BYO — opcional, configurado pelo cliente final via UI)
+// CLIENT DB removido: conectar Supabase próprio trocava o banco do app.
+// API mantida só p/ compatibilidade; nada é salvo nem usado.
 // -----------------------------------------------------------------------------
 
 const CLIENT_STORAGE_KEY = "supabase_config";
 
-export interface SupabaseConfig {
-  url: string;
-  anonKey: string;
-}
+export interface SupabaseConfig { url: string; anonKey: string; }
 
-let clientClient: SupabaseClient | null = null;
-let clientCacheKey: string | null = null;
-
-export function getClientSupabaseConfig(): SupabaseConfig | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(CLIENT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SupabaseConfig>;
-    if (!parsed.url || !parsed.anonKey) return null;
-    return { url: parsed.url, anonKey: parsed.anonKey };
-  } catch {
-    return null;
-  }
-}
-
-export function saveClientSupabaseConfig(config: SupabaseConfig): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(CLIENT_STORAGE_KEY, JSON.stringify(config));
-  clientClient = null;
-  clientCacheKey = null;
-}
-
+export function getClientSupabaseConfig(): SupabaseConfig | null { return null; }
+export function saveClientSupabaseConfig(_config: SupabaseConfig): void { clearClientSupabaseConfig(); }
 export function clearClientSupabaseConfig(): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(CLIENT_STORAGE_KEY);
-  clientClient = null;
-  clientCacheKey = null;
+  if (typeof window !== "undefined") window.localStorage.removeItem(CLIENT_STORAGE_KEY);
 }
-
-export function getClientSupabase(): SupabaseClient | null {
-  const cfg = getClientSupabaseConfig();
-  if (!cfg) return null;
-  const key = `${cfg.url}::${cfg.anonKey}`;
-  if (clientClient && clientCacheKey === key) return clientClient;
-  clientClient = createClient(cfg.url, cfg.anonKey, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      storageKey: "talkmap-client-auth",
-    },
-  });
-  clientCacheKey = key;
-  return clientClient;
-}
-
-export function isClientSupabaseConfigured(): boolean {
-  return getClientSupabaseConfig() !== null;
-}
+export function getClientSupabase(): SupabaseClient | null { return null; }
+export function isClientSupabaseConfigured(): boolean { return false; }
 
 // -----------------------------------------------------------------------------
 // Aliases retrocompatíveis (DEPRECATED — manter até refatorar callers)

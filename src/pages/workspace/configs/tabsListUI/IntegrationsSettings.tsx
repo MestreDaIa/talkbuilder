@@ -6,12 +6,7 @@ import { Label } from '../../../../components/ui/label'
 import { CalendarCheck2, Database, Ellipsis, CheckCircle2, XCircle, RefreshCw, Trash2, Loader2, QrCode, Settings, Smartphone, Copy, Check } from 'lucide-react'
 import { useEmbed } from '../../../../context/EmbedContext'
 import { useEffect, useRef, useState } from 'react'
-import {
-  getSupabaseConfig,
-  saveSupabaseConfig,
-  clearSupabaseConfig,
-  supabaseClient as supabase,
-} from '../../../../lib/supabaseClient'
+import { clearSupabaseConfig, supabaseClient as supabase } from '../../../../lib/supabaseClient'
 import { useToast } from '../../../../hooks/use-toast'
 import { useAuth } from '../../../../context/AuthContext'
 import {
@@ -188,10 +183,6 @@ export default function IntegrationsSettings() {
   const { toast } = useToast();
   const { currentWorkspace, profile } = useAuth();
   
-  // Supabase Config State
-  const [url, setUrl] = useState('');
-  const [anonKey, setAnonKey] = useState('');
-  const [connected, setConnected] = useState(false);
 
   // WhatsApp State
   const [connections, setConnections] = useState<any[]>([]);
@@ -242,14 +233,8 @@ export default function IntegrationsSettings() {
     return () => { cancelled = true; };
   }, [currentWorkspace?.id]);
 
-  useEffect(() => {
-    const cfg = getSupabaseConfig();
-    if (cfg) {
-      setUrl(cfg.url);
-      setAnonKey(cfg.anonKey);
-      setConnected(true);
-    }
-  }, []);
+  // Legado: configuração de banco próprio no navegador não é mais usada.
+  useEffect(() => { clearSupabaseConfig(); }, []);
 
   useEffect(() => {
     return () => {
@@ -270,33 +255,6 @@ export default function IntegrationsSettings() {
     }, minutes * 60 * 1000);
     return () => window.clearInterval(interval);
   }, [currentWorkspace?.id, refreshMinutes]);
-
-  // --- Supabase Actions ---
-  function handleSaveSupabase() {
-    if (!url.trim() || !anonKey.trim()) {
-      toast({ title: 'Preencha URL e Anon Key', variant: 'destructive' });
-      return;
-    }
-    try {
-      new URL(url.trim());
-    } catch {
-      toast({ title: 'URL inválida', description: 'Ex.: https://xxxx.supabase.co', variant: 'destructive' });
-      return;
-    }
-    saveSupabaseConfig({ url: url.trim(), anonKey: anonKey.trim() });
-    setConnected(true);
-    toast({ title: 'Supabase conectado!', description: 'Recarregando para aplicar...' });
-    setTimeout(() => window.location.reload(), 800);
-  }
-
-  function handleDisconnectSupabase() {
-    clearSupabaseConfig();
-    setUrl('');
-    setAnonKey('');
-    setConnected(false);
-    toast({ title: 'Desconectado', description: 'Recarregando...' });
-    setTimeout(() => window.location.reload(), 800);
-  }
 
   // --- WhatsApp Actions ---
   const syncInstances = async () => {
@@ -1136,53 +1094,21 @@ export default function IntegrationsSettings() {
         </CardHeader>
         <CardContent className='flex flex-col gap-4'>
 
-          {/* Supabase connection */}
+          {/* Banco de dados: sem Supabase próprio (não troca o banco do app) */}
           <Card className='p-4 border-2 border-dashed'>
             <CardHeader className='p-0 pb-3 flex flex-row items-center gap-3 space-y-0'>
               <div className='p-3 h-fit w-fit rounded-xl bg-emerald-100'>
                 <Database className='w-5 h-5 text-emerald-600'/>
               </div>
               <div className='flex-1'>
-                <CardTitle className='flex items-center gap-2 text-base'>
-                  Banco de dados Supabase (opcional)
-                  {connected && <CheckCircle2 className='w-3.5 h-3.5 text-emerald-600'/>}
-                </CardTitle>
+                <CardTitle className='text-base'>Dados dos bots</CardTitle>
                 <CardDescription className="text-xs">
-                  Conecte seu próprio Supabase para guardar dados dos seus bots na sua infraestrutura.
+                  {isBookingWorkspace
+                    ? 'Gerenciado pelo Zailom Booking. Os dados ficam no Flow — use as variáveis e coleções do bot.'
+                    : 'Os dados ficam no Flow — use as variáveis e coleções do bot. Conectar um banco próprio não é suportado.'}
                 </CardDescription>
               </div>
             </CardHeader>
-            <CardContent className='p-0 flex flex-col gap-3'>
-              <div className='grid grid-cols-1 md:grid-cols-2 gap-3'>
-                <div className='flex flex-col gap-1.5'>
-                  <Label htmlFor='sb-url' className="text-xs">Project URL</Label>
-                  <Input
-                    id='sb-url'
-                    placeholder='https://xxxxxxxx.supabase.co'
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    className="h-8 text-sm"
-                  />
-                </div>
-                <div className='flex flex-col gap-1.5'>
-                  <Label htmlFor='sb-key' className="text-xs">Anon Key</Label>
-                  <Input
-                    id='sb-key'
-                    type='password'
-                    placeholder='eyJhbGciOi...'
-                    value={anonKey}
-                    onChange={(e) => setAnonKey(e.target.value)}
-                    className="h-8 text-sm"
-                  />
-                </div>
-              </div>
-              <div className='flex gap-2'>
-                <Button size="sm" onClick={handleSaveSupabase}>{connected ? 'Atualizar' : 'Conectar'}</Button>
-                {connected && (
-                  <Button size="sm" variant='outline' onClick={handleDisconnectSupabase}>Desconectar</Button>
-                )}
-              </div>
-            </CardContent>
           </Card>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -179,6 +179,20 @@ Deno.serve(async req => {
     const metadata: Record<string, unknown> = { synced_at: new Date().toISOString() };
     if (body.embed_plan_tier) metadata.plan_tier = body.embed_plan_tier;
     if (body.limits !== undefined) metadata.limits = body.limits;
+    // Dados da empresa vindos do Booking (fonte da verdade; Flow só exibe).
+    const companyFields: Record<string, unknown> = {
+      company_name: body.company_name || body.workspace_name,
+      company_cnpj: body.company_cnpj || body.cnpj,
+      company_email: body.company_email,
+      company_phone: body.company_phone || body.phone,
+      company_address: body.company_address || body.address,
+      company_sector: body.company_sector || body.sector,
+      company_website: body.company_website || body.website,
+      company_logo_url: body.company_logo_url || body.logo_url,
+      timezone: body.timezone || "America/Sao_Paulo",
+      language: body.language || "pt-BR",
+    };
+    for (const [k, v] of Object.entries(companyFields)) if (v !== undefined && v !== null && v !== "") metadata[k] = v;
     const { error: syncError } = await admin.from("booking_workspace_links").update(metadata)
       .eq("source", source).eq("external_company_id", companyId);
     if (syncError) return json(500, { success: false, error: "Falha ao sincronizar plano", details: syncError.message }, origin);
@@ -258,7 +272,13 @@ Deno.serve(async req => {
   }
 
   const { error: memberError } = await admin.from("workspace_members")
-    .upsert({ workspace_id: workspaceId, user_id: userId, role: "owner" }, { onConflict: "workspace_id,user_id", ignoreDuplicates: true });
+    .upsert({
+      workspace_id: workspaceId, user_id: userId, role: "owner",
+      source: isBooking ? "booking" : "flow",
+      external_company_id: isBooking ? String(body.company_id) : null,
+      external_employee_id: isBooking ? String(body.employee_id || body.owner_employee_id || `owner:${body.company_id}`) : null,
+      revoked_at: null,
+    }, { onConflict: "workspace_id,user_id" });
   if (memberError) return json(500, { success: false, error: "Falha ao associar usuário ao workspace", details: memberError.message }, origin);
 
   // Chave da Public API do Flow (flow-api): SOMENTE flow_api_keys, no formato
@@ -276,7 +296,7 @@ Deno.serve(async req => {
   //      criadas manualmente na UI). Se a revogação falhar, revoga a nova
   //      como compensação e devolve erro, mantendo a anterior válida.
   const AUTO_KEY_NAME = "Zailom Booking Auto-Provisioned";
-  const AUTO_KEY_SCOPES = ["workspace:read", "instances:read", "bots:read", "messages:send"];
+  const AUTO_KEY_SCOPES = ["workspace:read", "instances:read", "bots:read", "messages:send", "members:sync"];
 
   const { data: previousKeys, error: previousKeysError } = await admin
     .from("flow_api_keys").select("id")

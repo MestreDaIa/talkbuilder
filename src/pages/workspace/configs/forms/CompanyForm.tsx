@@ -18,15 +18,13 @@ import { Button } from "../../../../components/ui/button";
 import { useToast } from "../../../../hooks/use-toast";
 import { getSupabase } from "../../../../lib/supabaseClient";
 import { useAuth } from "../../../../context/AuthContext";
+import { BOOKING_MANAGED_MSG, fetchWorkspaceContext } from "../../../../lib/workspaceContext";
 
+const optionalText = z.string().optional().or(z.literal(""));
 const companySchema = z.object({
 	name: z.string().min(2, "Nome da empresa é obrigatório"),
-	cnpj: z.string().min(14, "CNPJ inválido"),
-	email: z.string().email("Email inválido"),
-	phone: z.string().min(10, "Telefone inválido"),
-	address: z.string().min(10, "Endereço invalido"),
-	sector: z.string().min(2, "Setor inválido"),
-	webSite: z.string().min(5, "Site inválido"),
+	cnpj: optionalText, email: z.string().email("Email inválido").optional().or(z.literal("")),
+	phone: optionalText, address: optionalText, sector: optionalText, webSite: optionalText,
 });
 
 type CompanyFormData = z.infer<typeof companySchema>;
@@ -47,7 +45,8 @@ type CompanyFormProps = {
 
 export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 	const { toast } = useToast();
-	const { user } = useAuth();
+	const { user, currentWorkspace, profile } = useAuth();
+	const [provisioned, setProvisioned] = useState(false);
 	const [loading, setLoading] = useState(true);
 
 	const {
@@ -62,61 +61,29 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 	});
 
 	useEffect(() => {
-		const supabase = getSupabase();
-		if (!supabase || !user) {
-			setLoading(false);
-			return;
-		}
+		if (!currentWorkspace) { setLoading(false); return; }
 		let cancelled = false;
-		supabase
-			.from("companies")
-			.select("name,cnpj,email,phone,address,sector,website")
-			.eq("user_id", user.id)
-			.maybeSingle()
-			.then(({ data, error }) => {
-				if (cancelled) return;
-				if (error) console.error(error);
-				if (data) {
-					reset({
-						name: data.name ?? "",
-						cnpj: data.cnpj ?? "",
-						email: data.email ?? "",
-						phone: data.phone ?? "",
-						address: data.address ?? "",
-						sector: data.sector ?? "",
-						webSite: data.website ?? "",
-					});
-					onNameChange?.(data.name ?? "");
-				}
-				setLoading(false);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [user, reset, onNameChange]);
+		fetchWorkspaceContext(currentWorkspace, profile).then((ctx) => {
+			if (cancelled) return;
+			setProvisioned(ctx.provisioned);
+			reset({ name: ctx.company.name, cnpj: ctx.company.cnpj, email: ctx.company.email,
+				phone: ctx.company.phone, address: ctx.company.address, sector: ctx.company.sector, webSite: ctx.company.website });
+			onNameChange?.(ctx.company.name);
+			setLoading(false);
+		});
+		return () => { cancelled = true; };
+	}, [currentWorkspace?.id, reset]);
 
 	async function onSubmit(data: CompanyFormData) {
-		const supabase = getSupabase();
-		if (!supabase || !user) return;
-		const { error } = await supabase.from("companies").upsert({
-			user_id: user.id,
-			name: data.name,
-			cnpj: data.cnpj,
-			email: data.email,
-			phone: data.phone,
-			address: data.address,
-			sector: data.sector,
-			website: data.webSite,
+		if (provisioned || !currentWorkspace) return;
+		const { error } = await getSupabase().rpc("save_company_settings", {
+			p_workspace_id: currentWorkspace.id,
+			p_company: { name: data.name, cnpj: data.cnpj || "", email: data.email || "", phone: data.phone || "",
+				address: data.address || "", sector: data.sector || "", website: data.webSite || "" },
 		});
-		if (error) {
-			toast({ title: "Erro ao salvar empresa", description: error.message });
-			return;
-		}
+		if (error) { toast({ title: "Erro ao salvar empresa", description: error.message, variant: "destructive" }); return; }
 		onNameChange?.(data.name);
-		toast({
-			title: "Empresa Salva",
-			description: "As informações da empresa foram atualizadas com sucesso.",
-		});
+		toast({ title: "Empresa Salva", description: "As informações da empresa foram atualizadas com sucesso." });
 	}
 
 	if (loading) {
@@ -125,13 +92,14 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 
 	return (
 		<form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+			{provisioned && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{BOOKING_MANAGED_MSG}</div>}
 			<div className="space-y-1">
 				<FormInputField
 					label="Nome da Empresa"
 					name="name"
 					register={register}
 					errors={errors}
-					placeholder="Digite o nome da empresa"
+					placeholder="Digite o nome da empresa" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
 
@@ -141,7 +109,7 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="cnpj"
 					register={register}
 					errors={errors}
-					placeholder="Digite o CNPJ"
+					placeholder="Digite o CNPJ" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
 			<div className="space-y-1">
@@ -150,7 +118,7 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="email"
 					register={register}
 					errors={errors}
-					placeholder="Digite o Email Comercial"
+					placeholder="Digite o Email Comercial" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
 			<div className="space-y-1">
@@ -159,7 +127,7 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="phone"
 					register={register}
 					errors={errors}
-					placeholder="Digite o Telefone Comercial"
+					placeholder="Digite o Telefone Comercial" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
 			<div className="space-y-1">
@@ -168,7 +136,7 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="address"
 					register={register}
 					errors={errors}
-					placeholder="Digite o Endereço"
+					placeholder="Digite o Endereço" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
 			<div className="space-y-1">
@@ -177,8 +145,8 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="sector"
 					control={control}
 					render={({ field }) => (
-						<Select onValueChange={field.onChange} value={field.value}>
-							<SelectTrigger>
+						<Select onValueChange={field.onChange} value={field.value} disabled={provisioned}>
+							<SelectTrigger className="bg-white text-gray-900 border-gray-300">
 								<SelectValue placeholder="Selecione um setor" />
 							</SelectTrigger>
 							<SelectContent>
@@ -203,12 +171,10 @@ export function CompanyForm({ onNameChange }: CompanyFormProps = {}) {
 					name="webSite"
 					register={register}
 					errors={errors}
-					placeholder="Digite o Site"
+					placeholder="Digite o Site" disabled={provisioned} readOnly={provisioned}
 				/>
 			</div>
-			<Button type="submit" disabled={isSubmitting}>
-				{isSubmitting ? "Salvando..." : "Salvar"}
-			</Button>
+			{!provisioned && <Button type="submit" disabled={isSubmitting}>{isSubmitting ? "Salvando..." : "Salvar"}</Button>}
 		</form>
 	);
 }

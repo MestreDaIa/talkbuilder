@@ -15,9 +15,11 @@ import { useAuth } from "../../../../context/AuthContext";
 import { useToast } from "../../../../hooks/use-toast";
 import { getSupabase } from "../../../../lib/supabaseClient";
 import { getInitials } from "../../../../lib/initials";
+import { BOOKING_MANAGED_MSG, fetchWorkspaceContext } from "../../../../lib/workspaceContext";
 
 export default function Building() {
-	const { user } = useAuth();
+	const { user, currentWorkspace, profile } = useAuth();
+	const [provisioned, setProvisioned] = useState(false);
 	const { toast } = useToast();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -26,31 +28,20 @@ export default function Building() {
 	const [uploading, setUploading] = useState(false);
 
 	useEffect(() => {
-		const supabase = getSupabase();
-		if (!supabase || !user) return;
+		if (!currentWorkspace) return;
 		let cancelled = false;
-		supabase
-			.from("companies")
-			.select("name,logo_url")
-			.eq("user_id", user.id)
-			.maybeSingle()
-			.then(({ data, error }) => {
-				if (cancelled) return;
-				if (error) {
-					console.error(error);
-					return;
-				}
-				setLogoUrl(data?.logo_url ?? null);
-				setCompanyName(data?.name ?? "");
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [user]);
+		fetchWorkspaceContext(currentWorkspace, profile).then((ctx) => {
+			if (cancelled) return;
+			setProvisioned(ctx.provisioned);
+			setLogoUrl(ctx.company.logo_url);
+			setCompanyName(ctx.company.name);
+		});
+		return () => { cancelled = true; };
+	}, [currentWorkspace?.id]);
 
 	async function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
 		const file = e.target.files?.[0];
-		if (!file || !user) return;
+		if (!file || !user || provisioned) return;
 		const supabase = getSupabase();
 		if (!supabase) return;
 
@@ -77,9 +68,8 @@ export default function Building() {
 			.getPublicUrl(path);
 		const url = pub.publicUrl;
 
-		const { error: updErr } = await supabase
-			.from("companies")
-			.upsert({ user_id: user.id, logo_url: url });
+		const { error: updErr } = await supabase.rpc("save_company_logo",
+			{ p_workspace_id: currentWorkspace?.id, p_logo_url: url });
 		setUploading(false);
 
 		if (updErr) {
@@ -92,7 +82,7 @@ export default function Building() {
 	}
 
 	async function handleLogoRemove() {
-		if (!user) return;
+		if (!user || provisioned) return;
 		const supabase = getSupabase();
 		if (!supabase) return;
 		setUploading(true);
@@ -110,9 +100,8 @@ export default function Building() {
 			console.warn("falha ao limpar logos antigas:", err);
 		}
 
-		const { error: updErr } = await supabase
-			.from("companies")
-			.upsert({ user_id: user.id, logo_url: null });
+		const { error: updErr } = await supabase.rpc("save_company_logo",
+			{ p_workspace_id: currentWorkspace?.id, p_logo_url: null });
 		setUploading(false);
 
 		if (updErr) {
@@ -151,8 +140,8 @@ export default function Building() {
 							<button
 								type="button"
 								onClick={() => fileInputRef.current?.click()}
-								disabled={uploading}
-								className="absolute -bottom-0 -right-1 w-8 h-8 text-white border-2 border-white bg-[#06B6D4] rounded-full p-1.5 cursor-pointer disabled:opacity-60"
+								disabled={uploading || provisioned}
+								className={`${provisioned ? 'hidden ' : ''}absolute -bottom-0 -right-1 w-8 h-8 text-white border-2 border-white bg-[#06B6D4] rounded-full p-1.5 cursor-pointer disabled:opacity-60`}
 								title={logoUrl ? "Trocar logo" : "Adicionar logo"}
 							>
 								{uploading ? (
@@ -161,7 +150,7 @@ export default function Building() {
 									<Camera className="w-full h-full" />
 								)}
 							</button>
-							{logoUrl && !uploading && (
+							{!provisioned && logoUrl && !uploading && (
 								<button
 									type="button"
 									onClick={handleLogoRemove}
@@ -182,7 +171,7 @@ export default function Building() {
 						</div>
 						<div className="flex-1">
 							<h4 className="text-lg ">Logo da Empresa</h4>
-							<p className="text-sm text-gray-500">PNG, JPG até 2MB</p>
+							<p className="text-sm text-gray-500">{provisioned ? BOOKING_MANAGED_MSG : "PNG, JPG até 2MB"}</p>
 						</div>
 					</div>
 					<Separator />
